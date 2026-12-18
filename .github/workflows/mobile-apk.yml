@@ -1,4 +1,4 @@
-name: Soky Tube mobile preview APK
+name: Soky Tube permanently signed mobile APK
 
 on:
   push:
@@ -23,6 +23,11 @@ on:
       - 'feature/mobile-v7-16-*'
       - 'feature/mobile-v7-17-*'
       - 'fix/mobile-v7-18-*'
+      - 'feature/mobile-signing-v7-18-*'
+      - 'feature/mobile-v7-*'
+      - 'fix/mobile-v7-*'
+      - 'feature/mobile-v8-*'
+      - 'fix/mobile-v8-*'
   workflow_dispatch:
 
 concurrency:
@@ -47,6 +52,25 @@ jobs:
           distribution: temurin
           java-version: '17'
           cache: gradle
+      - name: Require and verify permanent mobile signing key
+        env:
+          KEYSTORE_B64: ${{ secrets.SOKY_MOBILE_KEYSTORE_B64 }}
+          STORE_PASSWORD: ${{ secrets.SOKY_MOBILE_STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.SOKY_MOBILE_KEY_PASSWORD }}
+          EXPECTED_CERT: ${{ vars.SOKY_MOBILE_CERT_SHA256 }}
+        run: |
+          set -euo pipefail
+          umask 077
+          [[ -n "$KEYSTORE_B64" && -n "$STORE_PASSWORD" && -n "$KEY_PASSWORD" ]] || { echo "::error::Permanent mobile signing secrets are missing. Run tools/setup-mobile-signing.ps1 first."; exit 1; }
+          [[ "$EXPECTED_CERT" =~ ^[a-fA-F0-9]{64}$ ]] || { echo "::error::SOKY_MOBILE_CERT_SHA256 is missing or invalid."; exit 1; }
+          [[ "$STORE_PASSWORD" =~ ^[A-Za-z0-9_-]{24,128}$ && "$KEY_PASSWORD" =~ ^[A-Za-z0-9_-]{24,128}$ ]] || { echo "::error::Invalid signing password format."; exit 1; }
+          KEYSTORE="$RUNNER_TEMP/soky-mobile-signing.p12"
+          printf '%s' "$KEYSTORE_B64" | base64 --decode > "$KEYSTORE"
+          keytool -exportcert -storetype PKCS12 -keystore "$KEYSTORE" -alias sokytube-mobile -storepass:env STORE_PASSWORD -file "$RUNNER_TEMP/soky-mobile-cert.der"
+          ACTUAL="$(sha256sum "$RUNNER_TEMP/soky-mobile-cert.der" | cut -d' ' -f1)"
+          [[ "$ACTUAL" == "$(printf '%s' "$EXPECTED_CERT" | tr '[:upper:]' '[:lower:]')" ]] || { echo "::error::Signing certificate does not match the pinned certificate."; exit 1; }
+          printf '%s\n' "storeFile=$KEYSTORE" "storePassword=$STORE_PASSWORD" "keyAlias=sokytube-mobile" "keyPassword=$KEY_PASSWORD" > keystore.properties
+          echo "Persistent signing certificate verified: $ACTUAL"
       - name: Install project Android SDK and NDK
         run: |
           SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
@@ -103,28 +127,63 @@ jobs:
       - name: Test Android Auto cold resumption without unlocking phone
         run: |
           ./gradlew --no-daemon --stacktrace :smarttubetv:testStmobileDebugUnitTest --tests "*MobileCarResumePolicyTest"
-      - name: Build installable debug-signed mobile APK
+      - name: Build permanently signed mobile APK
         run: |
+          test -s keystore.properties
           ./gradlew --no-daemon --stacktrace assembleStmobileDebug
-      - name: Stage APKs
+      - name: Stage and verify all APKs
+        id: verify
+        env:
+          EXPECTED_CERT: ${{ vars.SOKY_MOBILE_CERT_SHA256 }}
         run: |
+          set -euo pipefail
           mkdir -p dist
-          cp smarttubetv/build/outputs/apk/stmobile/debug/*_universal.apk dist/SokyTube_Mobile_preview_universal.apk
-          cp smarttubetv/build/outputs/apk/stmobile/debug/*_arm64-v8a.apk dist/SokyTube_Mobile_preview_arm64.apk
-          sha256sum dist/*.apk > dist/SHA256SUMS.txt
-      - name: Upload APK artifact
+          cp smarttubetv/build/outputs/apk/stmobile/debug/*_universal.apk dist/SokyTube_Mobile_signed_universal.apk
+          cp smarttubetv/build/outputs/apk/stmobile/debug/*_arm64-v8a.apk dist/SokyTube_Mobile_signed_arm64.apk
+          SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
+          APKSIGNER="$SDK_ROOT/build-tools/34.0.0/apksigner"
+          AAPT="$SDK_ROOT/build-tools/34.0.0/aapt"
+          EXPECTED="$(printf '%s' "$EXPECTED_CERT" | tr '[:upper:]' '[:lower:]')"
+          VERSION_CODE=""
+          for apk in dist/*.apk; do
+            REPORT="$("$APKSIGNER" verify --verbose --print-certs "$apk")"
+            COUNT="$(printf '%s\n' "$REPORT" | grep -Ec '^Signer #[0-9]+ certificate SHA-256 digest:' || true)"
+            ACTUAL="$(printf '%s\n' "$REPORT" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | tr '[:upper:]' '[:lower:]')"
+            [[ "$COUNT" == 1 && "$ACTUAL" == "$EXPECTED" ]] || { echo "::error::Unexpected APK signer: $apk"; exit 1; }
+            BADGING="$("$AAPT" dump badging "$apk")"
+            [[ "$BADGING" == *"package: name='com.sokytube.mobile'"* ]] || { echo "::error::Unexpected APK application ID."; exit 1; }
+            CODE="$(printf '%s\n' "$BADGING" | sed -n "s/^package:.*versionCode='\([0-9][0-9]*\)'.*/\1/p")"
+            [[ "$CODE" =~ ^[0-9]+$ ]] || { echo "::error::Cannot read versionCode."; exit 1; }
+            [[ -z "$VERSION_CODE" || "$VERSION_CODE" == "$CODE" ]] || { echo "::error::APK version mismatch."; exit 1; }
+            VERSION_CODE="$CODE"
+            echo "Verified $apk; signing certificate SHA-256: $ACTUAL"
+          done
+          printf '%s\n' "$EXPECTED" > dist/CERTIFICATE_SHA256.txt
+          (cd dist && sha256sum *.apk > SHA256SUMS.txt)
+          echo "version_code=$VERSION_CODE" >> "$GITHUB_OUTPUT"
+      - name: Remove private signing material
+        if: always()
+        run: |
+          rm -f keystore.properties "$RUNNER_TEMP/soky-mobile-signing.p12" "$RUNNER_TEMP/soky-mobile-cert.der"
+      - name: Upload verified signed APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: SokyTube-mobile-preview
+          name: SokyTube-mobile-signed
           path: dist/
           if-no-files-found: error
-      - name: Publish installable preview release
+      - name: Publish verified signed preview release
         if: github.event_name == 'push'
         env:
           GH_TOKEN: ${{ github.token }}
+          VERSION_CODE: ${{ steps.verify.outputs.version_code }}
         run: |
-          gh release create mobile-preview-v7-18-car-cold-resume-20261121 dist/*.apk dist/SHA256SUMS.txt \
-            --title "Soky Tube Mobile v7.18 - Android Auto Locked-Phone Resume (21 Nov 2026)" \
-            --notes "v7.18 fixes Android Auto Play being unresponsive when the phone remains locked, its player Activity is destroyed or a new car connection arrives after a long pause. Remembers the last non-incognito video and position locally; preserves a playable media browse item and implements an explicit user-initiated Play fallback inside a service-owned AUDIO-ONLY ExoPlayer. Resolves a fresh video stream, avoids waking the phone, and transfers MediaSession ownership cleanly when the phone Activity opens. No playback starts solely from car connection, preserving Android Auto requirements. Retains v7.17 Discover pull-only feed, PiP continuity and car +/-10-second media actions, and v7.16 screen-lock protections. Android Auto video on the car display is NOT implemented because ordinary media sessions do not support projected video and native parked video is not supported on general Android Auto devices. TV flavor unchanged. Device testing essential." \
-            --prerelease --target "$GITHUB_SHA" \
-          || gh release upload mobile-preview-v7-18-car-cold-resume-20261121 dist/*.apk dist/SHA256SUMS.txt --clobber
+          set -euo pipefail
+          TAG="mobile-preview-signed-$VERSION_CODE"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "::error::Release $TAG already exists; refusing to overwrite a published APK. Increment versionCode for changed builds."
+            exit 1
+          fi
+          gh release create "$TAG" dist/*.apk dist/SHA256SUMS.txt dist/CERTIFICATE_SHA256.txt \
+            --title "Soky Tube Mobile signed preview (build $VERSION_CODE)" \
+            --notes "Permanently signed mobile preview. APK signer and package ID verified in CI. The first migration from a different signing key may require a one-time reinstallation. Physical-device testing remains required. No car video changes." \
+            --prerelease --target "$GITHUB_SHA"

@@ -1,0 +1,11 @@
+# Soky Tube Mobile permanent APK signing
+
+## One-time setup (Windows)
+
+Run `tools/setup-mobile-signing.ps1` on a trusted Windows PC with Java 17 (keytool) and GitHub CLI. Authenticate to GitHub using `gh auth login --hostname github.com` as the owner of `zenzehar/Soky-Tube`. The script creates a dedicated 4096-bit RSA PKCS#12 key locally, prompts for a strong password, pins the public certificate fingerprint, and uploads the encrypted keystore and passwords via GitHub CLI's encrypted Actions secrets. The key never enters repository history. Back up the keystore separately, offline, with its password in a password manager. A rerun will reuse the local key and refuse to replace a different pinned certificate. Do not rotate the key casually.
+
+Required repository Actions secrets: `SOKY_MOBILE_KEYSTORE_B64`, `SOKY_MOBILE_STORE_PASSWORD`, `SOKY_MOBILE_KEY_PASSWORD`. Required repository Actions variable: `SOKY_MOBILE_CERT_SHA256` (64 hexadecimal characters, public certificate SHA-256). The script sets all four. Restrict repository and workflow write access to trusted maintainers; trusted workflows have access to these secrets.
+
+## Build and migration
+
+Re-run the signing workflow on `feature/mobile-signing-v7-18-20261218` after setup. The workflow checks the certificate against the pinned fingerprint before running existing regression tests and building. Both arm64 and universal APKs must have exactly one signer matching the pinned certificate, the mobile package ID, and the same version code. Only verified APKs are uploaded and published; the release is not overwritten. The signing key is removed from the runner after the build. The build remains a debug-type preview, not a production release. The package remains `com.sokytube.mobile`; build 2477 is the signing-only migration from v7.18/build 2476. If the installed APK was signed by a different key, Android may require a one-time uninstall/reinstall. Back up settings using supported app facilities first; restoration is not guaranteed. Do not uninstall until the new verified APK is available. After migration, increment versionCode for every future release, retain the same certificate, and use the permanent-signing workflow. Local debug APKs are not distributable release builds. Never copy the key into this repository. TV and car video are not changed.
