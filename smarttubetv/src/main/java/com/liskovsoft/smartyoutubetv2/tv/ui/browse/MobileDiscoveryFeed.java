@@ -277,7 +277,7 @@ final class MobileDiscoveryFeed {
                 }).setNegativeButton("Cancel", null).show();
     }
 
-    private List<MobileDiscoveryMixer.Item<Video>> entries    private static List<MobileDiscoveryMixer.Item<Video>> entries(List<Video> videos, int source) {
+    private List<MobileDiscoveryMixer.Item<Video>> entries(List<Video> videos, int source) {
         ArrayList<MobileDiscoveryMixer.Item<Video>> output = new ArrayList<>();
         android.content.SharedPreferences prefs = MobileProfile.prefs(activity);
         Set<String> hidden = prefs.getStringSet("hidden", Collections.emptySet());

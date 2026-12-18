@@ -2,6 +2,7 @@ package com.liskovsoft.smartyoutubetv2.tv.ui.playback;
 
 import android.content.pm.ActivityInfo;
 import android.content.res.Configuration;
+import com.liskovsoft.smartyoutubetv2.tv.ui.common.MobileProfile;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
@@ -131,7 +132,27 @@ final class MobileWatchPage {
         addPill(actions, "Like", () -> player.mobileAction(R.id.action_thumbs_up));
         addPill(actions, "Dislike", () -> player.mobileAction(R.id.action_thumbs_down));
         addPill(actions, "Share", () -> player.mobileAction(R.id.action_share));
-        addPill(actions, "Save", () -> player.mobileAction(R.id.action_playlist_add));
+        addPill(actions, "Save", () -> {
+            Video current = player.getVideo();
+            if (current == null || current.videoId == null || current.incognito) {
+                android.widget.Toast.makeText(activity, "Saving is unavailable for this video",
+                        android.widget.Toast.LENGTH_SHORT).show();
+                return;
+            }
+            boolean saved = MobileProfile.saved(activity, current);
+            String phoneAction = saved ? "Remove from this phone" : "Save on this phone";
+            String[] options = "local".equals(MobileProfile.key()) ? new String[]{phoneAction} :
+                    new String[]{phoneAction, "Add to a YouTube playlist"};
+            new android.app.AlertDialog.Builder(activity).setTitle("Save video")
+                    .setItems(options, (dialog,index) -> {
+                        if (index == 1) player.mobileAction(R.id.action_playlist_add);
+                        else {
+                            MobileProfile.change(activity, "saved", current, !saved);
+                            android.widget.Toast.makeText(activity, saved ? "Removed" : "Saved on this phone",
+                                    android.widget.Toast.LENGTH_SHORT).show();
+                        }
+                    }).show();
+        });
         addPill(actions, "Captions", () -> player.mobileAction(R.id.lb_control_closed_captioning));
         addPill(actions, "Comments", player::openMobileComments);
         addPill(actions, "Settings", touchControls::openSettings);
