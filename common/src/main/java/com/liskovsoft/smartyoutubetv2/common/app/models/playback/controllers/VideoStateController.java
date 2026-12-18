@@ -68,7 +68,10 @@ public class VideoStateController extends BasePlayerController {
             mNewVideoTimeMs = System.currentTimeMillis();
         }
 
-        setPlayEnabled(true); // video just added
+        // A normal video selection autoplays; a phone handoff must respect
+        // the car player being paused. TV and all ordinary items leave this null.
+        setPlayEnabled(item.mobileCarHandoffPlayWhenReady == null ||
+                item.mobileCarHandoffPlayWhenReady);
 
         getPlayerData().setTempVideoFormat(null);
 
@@ -494,8 +497,22 @@ public class VideoStateController extends BasePlayerController {
             return;
         }
 
+        Video item = getVideo();
+        Boolean handoffPlay = item != null ? item.mobileCarHandoffPlayWhenReady : null;
+        if (handoffPlay != null) setPlayEnabled(handoffPlay);
         restorePosition();
-        restorePendingPosition();
+        if (handoffPlay != null) {
+            // Car position takes precedence over older phone watch history,
+            // including an intentional seek to zero. A live stream keeps its
+            // standard default/live-edge policy instead of a stale timestamp.
+            long position = item.mobileCarHandoffPositionMs;
+            long duration = getPlayer().getDurationMs();
+            if (!item.isLive && position >= 0)
+                getPlayer().setPositionMs(duration > 0 && position >= duration ? 0 : position);
+            item.mobileCarHandoffPositionMs = -1;
+            item.mobileCarHandoffPlayWhenReady = null;
+            item.pendingPosMs = 0;
+        } else restorePendingPosition();
         // Player thinks that subs not enabled if I enable it too early (e.g. on source change event).
         //restoreSubtitleFormat();
 

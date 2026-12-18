@@ -127,6 +127,9 @@ jobs:
       - name: Test Android Auto cold resumption without unlocking phone
         run: |
           ./gradlew --no-daemon --stacktrace :smarttubetv:testStmobileDebugUnitTest --tests "*MobileCarResumePolicyTest"
+      - name: Test Android Auto asynchronous commands and handoff position
+        run: |
+          ./gradlew --no-daemon --stacktrace :smarttubetv:testStmobileDebugUnitTest --tests "*MobileCarRequestGateTest" --tests "*MobileCarHandoffTest"
       - name: Build permanently signed mobile APK
         run: |
           test -s keystore.properties

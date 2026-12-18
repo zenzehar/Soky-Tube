@@ -85,6 +85,9 @@ public final class Video {
     public String channelGroupId;
     public long startTimeMs;
     public long pendingPosMs;
+    // One-use, mobile-only notification handoff; not persisted video history.
+    public transient long mobileCarHandoffPositionMs = -1;
+    public transient Boolean mobileCarHandoffPlayWhenReady;
     public boolean fromQueue;
     public boolean fromCrashRestorer;
     public boolean isPending;

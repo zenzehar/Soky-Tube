@@ -11,6 +11,9 @@ import android.support.v4.media.session.MediaSessionCompat;
 import android.support.v4.media.session.PlaybackStateCompat;
 
 import com.google.android.exoplayer2.ControlDispatcher;
+import com.google.android.exoplayer2.DefaultControlDispatcher;
+import com.google.android.exoplayer2.C;
+import com.google.android.exoplayer2.audio.AudioAttributes;
 import com.google.android.exoplayer2.DefaultRenderersFactory;
 import com.google.android.exoplayer2.ExoPlaybackException;
 import com.google.android.exoplayer2.Player;
@@ -45,11 +48,12 @@ final class MobileCarAudioEngine {
     private final Handler main = new Handler(Looper.getMainLooper());
     private final MediaSessionCompat session;
     private final Runnable onFailed;
+    private final Runnable onStopped;
+    private final MobileCarRequestGate requests = new MobileCarRequestGate();
     private final Runnable checkpoint = new Runnable() {
         @Override public void run() {
-            if (player == null || current == null) return;
-            MobileCarResumeState.updatePosition(context, current.videoId,
-                    player.getCurrentPosition());
+            if (!isCheckpointPlaying()) return;
+            saveCheckpoint();
             main.postDelayed(this, 8_000);
         }
     };
@@ -58,14 +62,15 @@ final class MobileCarAudioEngine {
     private SimpleExoPlayer player;
     private Disposable formatLookup;
     private MobileCarResumeState current;
-    private int generation;
     private boolean released;
-    private boolean loading;
+    private boolean positionReady;
 
-    MobileCarAudioEngine(Context context, MediaSessionCompat session, Runnable onFailed) {
+    MobileCarAudioEngine(Context context, MediaSessionCompat session, Runnable onFailed,
+            Runnable onStopped) {
         this.context = context.getApplicationContext();
         this.session = session;
         this.onFailed = onFailed;
+        this.onStopped = onStopped;
     }
 
     boolean hasPreparedPlayer() { return player != null; }
@@ -74,28 +79,34 @@ final class MobileCarAudioEngine {
     boolean resume(MobileCarResumeState resume) {
         if (released || resume == null) return false;
         if (player != null) {
-            player.setPlayWhenReady(true);
+            playCurrent();
             return true;
         }
-        if (loading) return true;
+        if (requests.isLoading()) return true;
         current = resume;
-        loading = true;
-        final int request = ++generation;
+        final long request = requests.begin();
+        if (request < 0) return false;
+        publishPending(PlaybackStateCompat.STATE_BUFFERING);
         // Resolve a NEW authorized stream URL. YouTube stream URLs expire;
         // persisting one would break after the phone has been idle for hours.
-        formatLookup = YouTubeServiceManager.instance().getMediaItemService()
-                .getFormatInfoObserve(resume.videoId)
-                .take(1)
-                .timeout(20, TimeUnit.SECONDS)
-                .subscribeOn(Schedulers.io())
-                .subscribe(info -> main.post(() -> {
-                    if (!released && generation == request) prepare(info, request);
-                }), error -> main.post(() -> fail(request, error.getMessage())));
-        return true;
+        try {
+            formatLookup = YouTubeServiceManager.instance().getMediaItemService()
+                    .getFormatInfoObserve(resume.videoId)
+                    .firstOrError()
+                    .timeout(20, TimeUnit.SECONDS)
+                    .subscribeOn(Schedulers.io())
+                    .subscribe(info -> main.post(() -> {
+                        if (requests.mayPrepare(request)) prepare(info, request);
+                    }), error -> main.post(() -> fail(request, error.getMessage())));
+            return true;
+        } catch (RuntimeException failure) {
+            fail(request, failure.getMessage());
+            return false;
+        }
     }
 
-    private void prepare(MediaItemFormatInfo info, int request) {
-        if (released || request != generation || current == null) return;
+    private void prepare(MediaItemFormatInfo info, long request) {
+        if (!requests.mayPrepare(request) || current == null) return;
         if (info == null || info.isUnplayable()) {
             fail(request, "The selected video is unavailable");
             return;
@@ -121,15 +132,56 @@ final class MobileCarAudioEngine {
             tracks.setParameters(tracks.buildUponParameters().setRendererDisabled(0, true));
             initializer = new ExoPlayerInitializer(context);
             player = initializer.createPlayer(context, new DefaultRenderersFactory(context), tracks);
+            positionReady = false;
             player.setPlayWhenReady(false);
+            // Car audio must respect navigation prompts, calls and competing
+            // media even when the legacy TV audio-focus preference is disabled.
+            player.setAudioAttributes(new AudioAttributes.Builder()
+                    .setUsage(C.USAGE_MEDIA).setContentType(C.CONTENT_TYPE_MUSIC)
+                    .build(), true);
+            final SimpleExoPlayer attached = player;
             player.addListener(new Player.EventListener() {
                 @Override public void onPlayerError(ExoPlaybackException exception) {
-                    fail(generation, exception.getMessage());
+                    if (player == attached) fail(request, exception.getMessage());
+                }
+                @Override public void onPlayerStateChanged(boolean ready, int state) {
+                    if (released || player != attached) return;
+                    if (state == Player.STATE_READY || state == Player.STATE_ENDED)
+                        positionReady = !attached.getCurrentTimeline().isEmpty();
+                    main.removeCallbacks(checkpoint);
+                    if (isCheckpointPlaying()) main.postDelayed(checkpoint, 8_000);
+                    else saveCheckpoint();
+                    if (!ready && state == Player.STATE_BUFFERING) {
+                        // Legacy connector reports BUFFERING regardless of
+                        // playWhenReady; re-publish a genuinely paused state
+                        // after its listener runs, unless Play was tapped again.
+                        main.post(() -> {
+                            if (released || player != attached || attached.getPlayWhenReady()
+                                    || attached.getPlaybackState() != Player.STATE_BUFFERING) return;
+                            PlaybackStateCompat last = session.getController().getPlaybackState();
+                            if (last != null) session.setPlaybackState(new PlaybackStateCompat.Builder(last)
+                                    .setState(PlaybackStateCompat.STATE_PAUSED, current.positionMs, 0)
+                                    .build());
+                        });
+                    }
+                }
+                @Override public void onPositionDiscontinuity(int reason) {
+                    if (!released && player == attached) saveCheckpoint();
                 }
             });
             connector = new MediaSessionConnector(session);
-            connector.setMediaMetadataProvider(p -> metadata(current));
+            connector.setMediaMetadataProvider(p -> metadata(current, p.getDuration()));
             connector.setPlayer(player);
+            connector.setRewindIncrementMs((int) MobileCarSeekPolicy.JUMP_MS);
+            connector.setFastForwardIncrementMs((int) MobileCarSeekPolicy.JUMP_MS);
+            // Stop must release the service-owned player (not leave an idle
+            // decoder whose next Play has no source to prepare).
+            connector.setControlDispatcher(new DefaultControlDispatcher() {
+                @Override public boolean dispatchStop(Player p, boolean reset) {
+                    if (onStopped != null) onStopped.run();
+                    return true;
+                }
+            });
             // Android Auto may select the Now Playing row again AFTER the
             // service-owned player has started. Without a PlaybackPreparer,
             // legacy ExoPlayer ignores PLAY_FROM_MEDIA_ID even though Play
@@ -142,8 +194,8 @@ final class MobileCarAudioEngine {
                 @Override public void onPrepare(boolean playWhenReady) {}
                 @Override public void onPrepareFromMediaId(String mediaId,
                         boolean playWhenReady, Bundle extras) {
-                    if ("now_playing_audio".equals(mediaId) && player != null)
-                        player.setPlayWhenReady(playWhenReady);
+                    if (current != null && MobileCarResumePolicy.matchesCurrentMedia(mediaId, current.videoId)
+                            && player != null && playWhenReady) playCurrent();
                 }
                 @Override public void onPrepareFromSearch(String query,
                         boolean playWhenReady, Bundle extras) {}
@@ -158,12 +210,15 @@ final class MobileCarAudioEngine {
                             "Back 10 seconds", R.drawable.mobile_ic_back_10, false),
                     customSeek(MobilePlaybackService.ACTION_SEEK_FORWARD_10,
                             "Forward 10 seconds", R.drawable.mobile_ic_forward_10, true));
-            if (current.positionMs > 0) player.seekTo(current.positionMs);
+            // prepare(source) resets position in this ExoPlayer version.
+            // Apply the saved seek afterwards, while it resolves the timeline.
+            // Live streams resume at their default live position.
+            long savedPosition = MobileCarPositionPolicy.resumePosition(
+                    current.positionMs, -1, true, info.isLive());
             player.prepare(source);
+            if (savedPosition > 0) player.seekTo(savedPosition);
+            requests.prepared(request);
             player.setPlayWhenReady(true);
-            loading = false;
-            main.removeCallbacks(checkpoint);
-            main.postDelayed(checkpoint, 8_000);
         } catch (RuntimeException e) {
             fail(request, e.getMessage());
         }
@@ -189,64 +244,118 @@ final class MobileCarAudioEngine {
         };
     }
 
-    private MediaMetadataCompat metadata(MobileCarResumeState state) {
-        return new MediaMetadataCompat.Builder()
+    private MediaMetadataCompat metadata(MobileCarResumeState state, long durationMs) {
+        MediaMetadataCompat.Builder data = new MediaMetadataCompat.Builder()
                 .putString(MediaMetadataCompat.METADATA_KEY_MEDIA_ID, state.videoId)
-                .putString(MediaMetadataCompat.METADATA_KEY_TITLE, state.title)
-                .putString(MediaMetadataCompat.METADATA_KEY_ARTIST, state.artist)
-                .build();
+                .putString(MediaMetadataCompat.METADATA_KEY_TITLE,
+                        state.title.isEmpty() ? "Resume last video" : state.title)
+                .putString(MediaMetadataCompat.METADATA_KEY_ARTIST, state.artist);
+        if (durationMs > 0) data.putLong(MediaMetadataCompat.METADATA_KEY_DURATION, durationMs);
+        return data.build();
     }
 
-    private void fail(int request, String why) {
-        if (released || generation != request) return;
-        Log.e(TAG, "Audio-only car resume failed: " + why);
+    private void fail(long request, String why) {
+        if (!requests.isCurrent(request)) return;
+        // Resolver/HTTP errors may include ephemeral URLs; never log them.
+        Log.e(TAG, "Audio-only car resume failed");
+        requests.cancel();
+        disposeLookup();
         releasePlayer();
-        loading = false;
         // The media connector owns the session callback while attached.
         // Restore the service callback so another Play tap can retry after
         // a transient failed/expired YouTube stream lookup.
         if (onFailed != null) onFailed.run();
         session.setPlaybackState(new PlaybackStateCompat.Builder()
-                .setState(PlaybackStateCompat.STATE_ERROR, 0, 0)
-                .setErrorMessage("Unable to resume audio; choose another video on your phone")
+                .setState(PlaybackStateCompat.STATE_ERROR, current != null ? current.positionMs : 0, 0)
+                .setErrorMessage("Unable to resume audio. Tap Play to retry.")
                 .setActions(PlaybackStateCompat.ACTION_PLAY |
                         PlaybackStateCompat.ACTION_PLAY_FROM_MEDIA_ID)
+                .build());
+    }
+
+    private void playCurrent() {
+        if (player == null) return;
+        if (player.getPlaybackState() == Player.STATE_ENDED)
+            player.seekTo(player.getCurrentWindowIndex(), C.TIME_UNSET);
+        player.setPlayWhenReady(true);
+    }
+
+    private boolean isCheckpointPlaying() {
+        return player != null && player.getPlayWhenReady()
+                && player.getPlaybackState() == Player.STATE_READY;
+    }
+
+    private void saveCheckpoint() {
+        if (player == null || current == null || !positionReady
+                || player.getCurrentTimeline().isEmpty()) return;
+        long position = MobileCarPositionPolicy.checkpointPosition(current.positionMs,
+                player.getCurrentPosition(), true,
+                player.getPlaybackState() == Player.STATE_ENDED);
+        if (position == current.positionMs) return;
+        current = current.withPosition(position);
+        MobileCarResumeState.updatePosition(context, current.videoId, position);
+    }
+
+    private void disposeLookup() {
+        if (formatLookup != null) {
+            formatLookup.dispose();
+            formatLookup = null;
+        }
+    }
+
+    private void publishPending(int state) {
+        session.setPlaybackState(new PlaybackStateCompat.Builder()
+                .setState(state, current != null ? current.positionMs : 0, 0)
+                .setActions(PlaybackStateCompat.ACTION_PLAY | PlaybackStateCompat.ACTION_PAUSE
+                        | PlaybackStateCompat.ACTION_PLAY_PAUSE | PlaybackStateCompat.ACTION_STOP
+                        | PlaybackStateCompat.ACTION_PLAY_FROM_MEDIA_ID)
                 .build());
     }
 
     void pause() {
         if (player != null) {
             player.setPlayWhenReady(false);
-            if (current != null)
-                MobileCarResumeState.updatePosition(context, current.videoId,
-                        player.getCurrentPosition());
+            saveCheckpoint();
+        } else {
+            // A result may already be queued on the main Looper after dispose.
+            // The request generation also invalidates that queued callback.
+            requests.cancel();
+            disposeLookup();
+            publishPending(PlaybackStateCompat.STATE_PAUSED);
         }
+        main.removeCallbacks(checkpoint);
+    }
+
+    MobileCarHandoff snapshotForPhone() {
+        if (released || current == null) return null;
+        saveCheckpoint();
+        boolean playing = player != null ? player.getPlayWhenReady()
+                : requests.isLoading();
+        return new MobileCarHandoff(current, playing);
     }
 
     /** Release on foreground phone-player takeover or service destruction. */
     void release() {
         released = true;
-        generation++;
-        main.removeCallbacks(checkpoint);
-        if (formatLookup != null) formatLookup.dispose();
+        requests.release();
+        disposeLookup();
         releasePlayer();
-        loading = false;
     }
 
     private void releasePlayer() {
+        main.removeCallbacks(checkpoint);
+        saveCheckpoint();
         if (connector != null) {
             connector.setPlayer(null);
             connector = null;
         }
-        if (player != null) {
-            if (current != null) MobileCarResumeState.updatePosition(context,
-                    current.videoId, player.getCurrentPosition());
-            player.release();
-            player = null;
-        }
+        SimpleExoPlayer oldPlayer = player;
+        player = null; // suppress callbacks emitted while releasing
         if (initializer != null) {
             initializer.release();
             initializer = null;
         }
+        if (oldPlayer != null) oldPlayer.release();
+        positionReady = false;
     }
 }

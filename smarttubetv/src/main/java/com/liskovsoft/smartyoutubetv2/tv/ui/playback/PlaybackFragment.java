@@ -862,6 +862,11 @@ public class PlaybackFragment extends SeekModePlaybackFragment implements Playba
         });
 
         if (mobile) {
+            // Standard transport actions as well as the visible custom actions.
+            // Host-provided rewind/fast-forward and steering media keys use
+            // the same ten-second increments.
+            mMediaSessionConnector.setRewindIncrementMs((int) MobileCarSeekPolicy.JUMP_MS);
+            mMediaSessionConnector.setFastForwardIncrementMs((int) MobileCarSeekPolicy.JUMP_MS);
             // Exact +/-10 s Android Auto actions, exposed via the SAME existing
             // media session. They do not create a second player or seek live
             // streams that the decoder marks non-seekable.
@@ -890,8 +895,9 @@ public class PlaybackFragment extends SeekModePlaybackFragment implements Playba
                 }
                 @Override public void onPrepareFromMediaId(String mediaId,
                         boolean playWhenReady, Bundle extras) {
-                    if ("now_playing_audio".equals(mediaId) && getVideo() != null) {
-                        setPlayWhenReady(playWhenReady);
+                    if (getVideo() != null && playWhenReady &&
+                            MobileCarResumePolicy.matchesCurrentMedia(mediaId, getVideo().videoId)) {
+                        setPlayWhenReady(true);
                     }
                 }
                 @Override public void onPrepareFromSearch(String query,
@@ -911,11 +917,22 @@ public class PlaybackFragment extends SeekModePlaybackFragment implements Playba
                 // Fix exoplayer pause after activity is resumed (AFR switching).
                 // It's tied to activity state transitioning because window has different mode.
                 // NOTE: may be a problems with background playback or bluetooth button events
-                if (System.currentTimeMillis() - getPlayerData().getAfrSwitchTimeMs() < 5_000) {
+                // Mobile media-session commands are explicit user commands;
+                // the legacy TV auto-frame-rate workaround must not swallow
+                // Pause/Play from Android Auto or Bluetooth.
+                if (!mobile && System.currentTimeMillis() - getPlayerData().getAfrSwitchTimeMs() < 5_000) {
                     return false;
                 }
 
                 return super.dispatchSetPlayWhenReady(player, playWhenReady);
+            }
+
+            @Override public boolean dispatchSeekTo(Player player, int windowIndex, long positionMs) {
+                if (mobile && (mExoPlayerController == null
+                        || !mExoPlayerController.containsMedia()
+                        || mExoPlayerController.isSeekBlocked()
+                        || !player.isCurrentWindowSeekable())) return false;
+                return super.dispatchSeekTo(player, windowIndex, positionMs);
             }
         });
     }
@@ -1101,6 +1118,19 @@ public class PlaybackFragment extends SeekModePlaybackFragment implements Playba
         public boolean onKeyDown(int keyCode) {
             return mPlaybackPresenter.onKeyDown(keyCode);
         }
+    }
+
+    /** Notification-only handoff: load the same media and retain the
+     * service player's latest position and explicit Play/Pause intent. */
+    void openMobileCarHandoff(MobileCarHandoff handoff) {
+        if (handoff == null || handoff.media == null || mPlaybackPresenter == null) return;
+        Video video = Video.from(handoff.media.videoId);
+        video.title = handoff.media.title;
+        video.author = handoff.media.artist;
+        video.mobileCarHandoffPositionMs = handoff.media.positionMs;
+        video.mobileCarHandoffPlayWhenReady = handoff.playWhenReady;
+        // The Activity already exists; avoid a second navigation/startView.
+        mPlaybackPresenter.onNewVideo(video);
     }
 
     // Begin Ui events

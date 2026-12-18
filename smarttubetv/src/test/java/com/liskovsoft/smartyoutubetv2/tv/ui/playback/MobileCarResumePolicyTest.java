@@ -16,6 +16,13 @@ public class MobileCarResumePolicyTest {
     @Test public void neverInventMediaIfNoVideoWasSelected() {
         assertFalse(MobileCarResumePolicy.mayColdResume(true, false, false));
     }
+    @Test public void hostsMayPlayCurrentBrowseIdOrExactMetadataIdOnly() {
+        assertTrue(MobileCarResumePolicy.matchesCurrentMedia("now_playing_audio", "dQw4w9WgXcQ"));
+        assertTrue(MobileCarResumePolicy.matchesCurrentMedia("dQw4w9WgXcQ", "dQw4w9WgXcQ"));
+        assertFalse(MobileCarResumePolicy.matchesCurrentMedia("abcdefghijk", "dQw4w9WgXcQ"));
+        assertFalse(MobileCarResumePolicy.matchesCurrentMedia("https://example.com", "dQw4w9WgXcQ"));
+        assertFalse(MobileCarResumePolicy.matchesCurrentMedia("now_playing_audio", null));
+    }
     @Test public void resumeIdentifiersAreOnlyYouTubeVideoIds() {
         assertTrue(MobileCarResumeState.validVideoId("dQw4w9WgXcQ"));
         assertFalse(MobileCarResumeState.validVideoId("https://example.com/x"));

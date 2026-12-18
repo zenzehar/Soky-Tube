@@ -5,10 +5,12 @@ import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.app.Service;
+import android.content.BroadcastReceiver;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
-import android.media.MediaMetadata;
+import android.content.IntentFilter;
+import android.media.AudioManager;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
@@ -31,10 +33,9 @@ import com.liskovsoft.smartyoutubetv2.tv.R;
 import java.util.Collections;
 import java.util.List;
 
-/** Foreground media service for PHONE playback only.
- * Uses the SAME MediaSessionCompat and ExoPlayer connector as PlaybackFragment.
- * Never creates a second decoder/player. Android Auto can browse one audio-only
- * Now Playing entry; video itself is not presented on the car display.
+/** One phone/audio media session shared with Android Auto.
+ * The service-owned audio-only fallback is released before the phone player
+ * attaches. No video is rendered on the car display.
  */
 public final class MobilePlaybackService extends MediaBrowserServiceCompat {
     public static final String ACTION_START = "com.sokytube.mobile.MEDIA_START";
@@ -43,6 +44,7 @@ public final class MobilePlaybackService extends MediaBrowserServiceCompat {
     public static final String ACTION_NEXT = "com.sokytube.mobile.MEDIA_NEXT";
     public static final String ACTION_PREVIOUS = "com.sokytube.mobile.MEDIA_PREVIOUS";
     public static final String ACTION_STOP = "com.sokytube.mobile.MEDIA_STOP";
+    static final String ACTION_OPEN_PLAYER = "com.sokytube.mobile.OPEN_PLAYER";
     public static final String ACTION_SEEK_BACK_10 = "com.sokytube.mobile.SEEK_BACK_10";
     public static final String ACTION_SEEK_FORWARD_10 = "com.sokytube.mobile.SEEK_FORWARD_10";
     private static final String CHANNEL_ID = "sokytube_mobile_media_controls_v2";
@@ -75,6 +77,21 @@ public final class MobilePlaybackService extends MediaBrowserServiceCompat {
         if (video == null) return;
         MobileCarResumeState.save(context, video.videoId, video.getTitle(),
                 video.getAuthor(), positionMs, video.incognito);
+    }
+
+    static void rememberSelection(Context context,
+            com.liskovsoft.smartyoutubetv2.common.app.models.data.Video video) {
+        if (video != null) MobileCarResumeState.select(context, video.videoId,
+                video.getTitle(), video.getAuthor(), video.incognito);
+    }
+
+    /** Called only when the user opens the phone from the media notification. */
+    static MobileCarHandoff carHandoffForPhone() {
+        if (activeService == null || fragmentSessionOwner || activeService.carAudioEngine == null)
+            return null;
+        MobileCarHandoff handoff = activeService.carAudioEngine.snapshotForPhone();
+        if (handoff != null) activeService.recordMobileServiceEvent("car-to-phone-handoff");
+        return handoff;
     }
 
     static synchronized void fragmentSessionAttached() {
@@ -120,6 +137,41 @@ public final class MobilePlaybackService extends MediaBrowserServiceCompat {
     private final Handler handler = new Handler(Looper.getMainLooper());
     private boolean foreground;
     private Boolean requestedPlaying;
+    private MediaControllerCompat observedController;
+    private boolean noisyReceiverRegistered;
+    private final Runnable reconcileRequestedPlaying = () -> {
+        requestedPlaying = null;
+        refreshNotification();
+    };
+    private final MediaControllerCompat.Callback controllerCallback =
+            new MediaControllerCompat.Callback() {
+        @Override public void onPlaybackStateChanged(PlaybackStateCompat state) {
+            if (state != null && (state.getState() == PlaybackStateCompat.STATE_ERROR
+                    || state.getState() == PlaybackStateCompat.STATE_STOPPED)) {
+                requestedPlaying = null;
+                handler.removeCallbacks(reconcileRequestedPlaying);
+            }
+            refreshNotification();
+        }
+        @Override public void onMetadataChanged(MediaMetadataCompat metadata) {
+            refreshNotification();
+            notifyChildrenChanged(AUTO_ROOT);
+        }
+    };
+    private final BroadcastReceiver noisyReceiver = new BroadcastReceiver() {
+        @Override public void onReceive(Context context, Intent intent) {
+            if (intent != null && AudioManager.ACTION_AUDIO_BECOMING_NOISY.equals(intent.getAction())
+                    && (foreground || carAudioEngine != null) && sharedSession != null) {
+                // USB/Bluetooth/headphone disconnection must never unexpectedly
+                // move car audio to the phone speaker. Reconnect alone never plays.
+                requestedPlaying = false;
+                sharedSession.getController().getTransportControls().pause();
+                handler.removeCallbacks(reconcileRequestedPlaying);
+                handler.postDelayed(reconcileRequestedPlaying, 450);
+                recordMobileServiceEvent("audio-route-noisy-pause");
+            }
+        }
+    };
 
     /** The session is created before the service and attached to the SAME
      * MediaSessionConnector instance owned by the existing player. */
@@ -187,8 +239,10 @@ public final class MobilePlaybackService extends MediaBrowserServiceCompat {
     public static void stop(Context context) {
         explicitAudioOnly = false;
         floatingPlaybackExpected = false;
-        if (activeService != null) activeService.stopForegroundAndSelf();
-        else context.stopService(new Intent(context, MobilePlaybackService.class));
+        if (activeService != null) {
+            if (!fragmentSessionOwner) activeService.stopCarAudio();
+            else activeService.stopForegroundAndSelf();
+        } else context.stopService(new Intent(context, MobilePlaybackService.class));
     }
 
     /** Car MediaBrowserService can be bound long after PlaybackActivity dies.
@@ -203,6 +257,8 @@ public final class MobilePlaybackService extends MediaBrowserServiceCompat {
                             last.title.isEmpty() ? "Resume last video" : last.title)
                     .putString(MediaMetadataCompat.METADATA_KEY_ARTIST, last.artist)
                     .build());
+        } else {
+            sharedSession.setMetadata(new MediaMetadataCompat.Builder().build());
         }
         sharedSession.setPlaybackState(new PlaybackStateCompat.Builder()
                 .setState(PlaybackStateCompat.STATE_PAUSED,
@@ -210,14 +266,16 @@ public final class MobilePlaybackService extends MediaBrowserServiceCompat {
                 .setActions(PlaybackStateCompat.ACTION_PLAY |
                         PlaybackStateCompat.ACTION_PLAY_PAUSE |
                         PlaybackStateCompat.ACTION_PLAY_FROM_MEDIA_ID |
-                        PlaybackStateCompat.ACTION_PAUSE)
+                        PlaybackStateCompat.ACTION_PAUSE | PlaybackStateCompat.ACTION_STOP)
                 .build());
         sharedSession.setCallback(new MediaSessionCompat.Callback() {
             @Override public void onPlay() {
                 resumeCarAudio();
             }
             @Override public void onPlayFromMediaId(String mediaId, Bundle extras) {
-                if (AUTO_NOW.equals(mediaId)) resumeCarAudio();
+                MobileCarResumeState last = MobileCarResumeState.get(MobilePlaybackService.this);
+                if (last != null && MobileCarResumePolicy.matchesCurrentMedia(mediaId, last.videoId))
+                    resumeCarAudio();
             }
             @Override public void onPause() {
                 if (carAudioEngine != null) carAudioEngine.pause();
@@ -235,18 +293,26 @@ public final class MobilePlaybackService extends MediaBrowserServiceCompat {
                 refreshNotification();
             }
             @Override public void onStop() {
-                releaseCarAudio();
-                if (sharedSession != null)
-                    sharedSession.setPlaybackState(new PlaybackStateCompat.Builder()
-                            .setState(PlaybackStateCompat.STATE_STOPPED, 0, 0)
-                            .setActions(PlaybackStateCompat.ACTION_PLAY |
-                                    PlaybackStateCompat.ACTION_PLAY_FROM_MEDIA_ID)
-                            .build());
-                stopForegroundAndSelf();
+                stopCarAudio();
             }
         }, handler);
         sharedSession.setActive(true);
         notifyChildrenChanged(AUTO_ROOT);
+    }
+
+    private void stopCarAudio() {
+        releaseCarAudio();
+        if (!fragmentSessionOwner && sharedSession != null) {
+            installCarResumeCallback();
+            MobileCarResumeState last = MobileCarResumeState.get(this);
+            sharedSession.setPlaybackState(new PlaybackStateCompat.Builder()
+                    .setState(PlaybackStateCompat.STATE_STOPPED,
+                            last != null ? last.positionMs : 0, 0)
+                    .setActions(PlaybackStateCompat.ACTION_PLAY |
+                            PlaybackStateCompat.ACTION_PLAY_FROM_MEDIA_ID)
+                    .build());
+        }
+        stopForegroundAndSelf();
     }
 
     private void resumeCarAudio() {
@@ -271,7 +337,7 @@ public final class MobilePlaybackService extends MediaBrowserServiceCompat {
             }
             if (carAudioEngine == null)
                 carAudioEngine = new MobileCarAudioEngine(this, sharedSession,
-                        this::installCarResumeCallback);
+                        this::installCarResumeCallback, this::stopCarAudio);
             if (carAudioEngine.resume(resume)) {
                 recordMobileServiceEvent("car-play-cold-resume");
                 refreshNotification();
@@ -300,6 +366,16 @@ public final class MobilePlaybackService extends MediaBrowserServiceCompat {
             if (manager != null) manager.createNotificationChannel(channel);
         }
         setSessionToken(session(this).getSessionToken());
+        observedController = sharedSession.getController();
+        observedController.registerCallback(controllerCallback, handler);
+        try {
+            // This is a system-only broadcast, safe on Android 13+ without
+            // granting permission to app-defined exported broadcasts.
+            registerReceiver(noisyReceiver, new IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY));
+            noisyReceiverRegistered = true;
+        } catch (RuntimeException failure) {
+            android.util.Log.w("MobileMedia", "Audio-route listener unavailable", failure);
+        }
         if (!fragmentSessionOwner) installCarResumeCallback();
         // Binding from Android Auto alone does not imply playback. Playback
         // begins only from Play/PlayFromMediaId by the car or phone.
@@ -313,6 +389,16 @@ public final class MobilePlaybackService extends MediaBrowserServiceCompat {
         if (isCarMediaBrowserClient(clientPackageName))
             carMediaBrowserConnected = true;
         return new BrowserRoot(AUTO_ROOT, null);
+    }
+
+    @Override public boolean onUnbind(Intent intent) {
+        // Service.onUnbind means all clients for this binding are gone. Do
+        // not leave a stale Android Auto connection latched forever.
+        if (intent != null && "android.media.browse.MediaBrowserService".equals(intent.getAction())) {
+            carMediaBrowserConnected = false;
+            recordMobileServiceEvent("media-browser-unbound");
+        }
+        return super.onUnbind(intent);
     }
 
     @Override public void onLoadChildren(@NonNull String parentId,
@@ -360,10 +446,6 @@ public final class MobilePlaybackService extends MediaBrowserServiceCompat {
         // Bluetooth and steering-wheel media keys may arrive here from the
         // AndroidX MediaButtonReceiver rather than as notification actions.
         // Let the ONE ExoPlayer-backed session consume them directly.
-        if (intent != null && Intent.ACTION_MEDIA_BUTTON.equals(intent.getAction())) {
-            if (sharedSession != null) MediaButtonReceiver.handleIntent(sharedSession, intent);
-            return START_NOT_STICKY;
-        }
         if (!foreground) {
             try {
                 startForeground(NOTIFICATION_ID, notification());
@@ -374,12 +456,19 @@ public final class MobilePlaybackService extends MediaBrowserServiceCompat {
                 return START_NOT_STICKY;
             }
         }
+        if (intent != null && Intent.ACTION_MEDIA_BUTTON.equals(intent.getAction())) {
+            if (sharedSession != null) MediaButtonReceiver.handleIntent(sharedSession, intent);
+            refreshNotification();
+            return START_NOT_STICKY;
+        }
         if (intent != null && sharedSession != null) {
             MediaControllerCompat.TransportControls controls =
                     sharedSession.getController().getTransportControls();
             String action = intent.getAction();
             if (ACTION_NEXT.equals(action)) controls.skipToNext();
             else if (ACTION_PREVIOUS.equals(action)) controls.skipToPrevious();
+            else if (ACTION_SEEK_BACK_10.equals(action)) controls.rewind();
+            else if (ACTION_SEEK_FORWARD_10.equals(action)) controls.fastForward();
             else if (ACTION_PAUSE.equals(action)) {
                 requestedPlaying = false;
                 controls.pause();
@@ -387,8 +476,10 @@ public final class MobilePlaybackService extends MediaBrowserServiceCompat {
                 requestedPlaying = true;
                 controls.play();
             } else if (ACTION_STOP.equals(action)) {
-                controls.pause();
-                stopForegroundAndSelf();
+                if (fragmentSessionOwner) {
+                    controls.pause();
+                    stopForegroundAndSelf();
+                } else stopCarAudio();
                 return START_NOT_STICKY;
             }
         }
@@ -396,11 +487,8 @@ public final class MobilePlaybackService extends MediaBrowserServiceCompat {
         if (requestedPlaying != null) {
             // MediaSessionConnector publishes its new state asynchronously.
             // Update the icon on the SAME tap, then reconcile with the engine.
-            handler.removeCallbacksAndMessages(null);
-            handler.postDelayed(() -> {
-                requestedPlaying = null;
-                refreshNotification();
-            }, 450);
+            handler.removeCallbacks(reconcileRequestedPlaying);
+            handler.postDelayed(reconcileRequestedPlaying, 450);
         }
         return START_NOT_STICKY;
     }
@@ -416,6 +504,7 @@ public final class MobilePlaybackService extends MediaBrowserServiceCompat {
         String title = metadata != null ? metadata.getString(MediaMetadataCompat.METADATA_KEY_TITLE) : null;
         String artist = metadata != null ? metadata.getString(MediaMetadataCompat.METADATA_KEY_ARTIST) : null;
         Intent launch = new Intent(this, PlaybackActivity.class)
+                .setAction(ACTION_OPEN_PLAYER)
                 .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
         PendingIntent openPlayer = PendingIntent.getActivity(this, 14, launch,
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
@@ -428,17 +517,37 @@ public final class MobilePlaybackService extends MediaBrowserServiceCompat {
                 .setCategory(NotificationCompat.CATEGORY_TRANSPORT)
                 .setOngoing(playing)
                 .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-                .setPriority(NotificationCompat.PRIORITY_LOW)
-                .addAction(android.R.drawable.ic_media_previous, "Previous",
-                        actionIntent(this, ACTION_PREVIOUS, 1))
-                .addAction(playing ? android.R.drawable.ic_media_pause : android.R.drawable.ic_media_play,
-                        playing ? "Pause" : "Play", actionIntent(this,
-                        playing ? ACTION_PAUSE : ACTION_PLAY, 2))
-                .addAction(android.R.drawable.ic_media_next, "Next",
-                        actionIntent(this, ACTION_NEXT, 3))
-                .setStyle(new androidx.media.app.NotificationCompat.MediaStyle()
-                        .setMediaSession(mediaSession.getSessionToken())
-                        .setShowActionsInCompactView(0, 1, 2));
+                .setPriority(NotificationCompat.PRIORITY_LOW);
+        // A car-only single item has no phone playlist. Expose working seek
+        // controls, not enabled-looking Previous/Next buttons that do nothing.
+        long actions = state != null ? state.getActions() : 0;
+        int index = 0;
+        boolean previous = fragmentSessionOwner;
+        boolean back = !previous && (actions & PlaybackStateCompat.ACTION_REWIND) != 0;
+        if (previous || back) {
+            builder.addAction(previous ? android.R.drawable.ic_media_previous
+                            : R.drawable.mobile_ic_back_10,
+                    previous ? "Previous" : "Back 10 seconds", actionIntent(this,
+                            previous ? ACTION_PREVIOUS : ACTION_SEEK_BACK_10, 1));
+            index++;
+        }
+        builder.addAction(playing ? android.R.drawable.ic_media_pause : android.R.drawable.ic_media_play,
+                playing ? "Pause" : "Play", actionIntent(this,
+                        playing ? ACTION_PAUSE : ACTION_PLAY, 2));
+        index++;
+        boolean forward = !previous && (actions & PlaybackStateCompat.ACTION_FAST_FORWARD) != 0;
+        if (previous || forward) {
+            builder.addAction(previous ? android.R.drawable.ic_media_next
+                            : R.drawable.mobile_ic_forward_10,
+                    previous ? "Next" : "Forward 10 seconds", actionIntent(this,
+                            previous ? ACTION_NEXT : ACTION_SEEK_FORWARD_10, 3));
+            index++;
+        }
+        int[] compact = new int[index];
+        for (int i = 0; i < index; i++) compact[i] = i;
+        builder.setStyle(new androidx.media.app.NotificationCompat.MediaStyle()
+                .setMediaSession(mediaSession.getSessionToken())
+                .setShowActionsInCompactView(compact));
         return builder.build();
     }
 
@@ -454,6 +563,8 @@ public final class MobilePlaybackService extends MediaBrowserServiceCompat {
     }
 
     private void stopForegroundAndSelf() {
+        requestedPlaying = null;
+        handler.removeCallbacks(reconcileRequestedPlaying);
         foreground = false;
         stopForeground(true);
         stopSelf();
@@ -475,6 +586,15 @@ public final class MobilePlaybackService extends MediaBrowserServiceCompat {
     }
 
     @Override public void onDestroy() {
+        if (observedController != null) {
+            observedController.unregisterCallback(controllerCallback);
+            observedController = null;
+        }
+        if (noisyReceiverRegistered) {
+            try { unregisterReceiver(noisyReceiver); }
+            catch (IllegalArgumentException ignored) {}
+            noisyReceiverRegistered = false;
+        }
         handler.removeCallbacksAndMessages(null);
         releaseCarAudio();
         foreground = false;

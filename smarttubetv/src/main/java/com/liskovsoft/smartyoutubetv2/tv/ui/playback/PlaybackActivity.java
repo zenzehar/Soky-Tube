@@ -116,6 +116,10 @@ public class PlaybackActivity extends LeanbackActivity {
     public void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         boolean mobile = MobileUi.isHandheld(this);
+        // Snapshot the car player before inflating/attaching the phone
+        // fragment, which releases service ownership. Only an explicit tap
+        // on the media notification requests this handoff.
+        MobileCarHandoff handoff = mobile ? takeNotificationHandoff(getIntent()) : null;
         if (mobile) com.liskovsoft.smartyoutubetv2.tv.ui.main.MainApplication.setMobilePlaybackPhase("creating playback screen");
         setContentView(mobile ? R.layout.fragment_playback_mobile : R.layout.fragment_playback);
         if (mobile) MobileSystemBars.install(this, false);
@@ -124,7 +128,10 @@ public class PlaybackActivity extends LeanbackActivity {
         if (fragment instanceof PlaybackFragment) {
             mPlaybackFragment = (PlaybackFragment) fragment;
         }
-        if (mobile && mPlaybackFragment != null) mMobileWatch = new MobileWatchPage(this, mPlaybackFragment);
+        if (mobile && mPlaybackFragment != null) {
+            mMobileWatch = new MobileWatchPage(this, mPlaybackFragment);
+            if (handoff != null) mPlaybackFragment.openMobileCarHandoff(handoff);
+        }
         if (mobile) {
             // Inherited TV manifests/windows can bypass the phone's lock UI.
             getWindow().clearFlags(WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED |
@@ -139,6 +146,21 @@ public class PlaybackActivity extends LeanbackActivity {
             com.liskovsoft.smartyoutubetv2.tv.ui.main.MainApplication
                     .setMobilePlaybackPhase("playback screen attached");
         }
+    }
+
+    private MobileCarHandoff takeNotificationHandoff(Intent intent) {
+        if (intent == null || !MobilePlaybackService.ACTION_OPEN_PLAYER.equals(intent.getAction()))
+            return null;
+        // Clear the one-shot marker before possible Activity recreation.
+        intent.setAction(null);
+        return MobilePlaybackService.carHandoffForPhone();
+    }
+
+    @Override public void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        if (!MobileUi.isHandheld(this) || mPlaybackFragment == null) return;
+        MobileCarHandoff handoff = takeNotificationHandoff(intent);
+        if (handoff != null) mPlaybackFragment.openMobileCarHandoff(handoff);
     }
 
     @Override public void onWindowFocusChanged(boolean hasFocus) {
@@ -386,7 +408,7 @@ public class PlaybackActivity extends LeanbackActivity {
 
     void onMobileVideoChanged(com.liskovsoft.smartyoutubetv2.common.app.models.data.Video video) {
         if (MobileUi.isHandheld(this) && video != null)
-            MobilePlaybackService.rememberPlayback(this, video, 0);
+            MobilePlaybackService.rememberSelection(this, video);
         if (mMobileWatch != null) mMobileWatch.onVideoChanged(video);
         if (MobileUi.isHandheld(this) && video != null && mPlaybackFragment != null) {
             com.liskovsoft.smartyoutubetv2.tv.ui.main.MainApplication
