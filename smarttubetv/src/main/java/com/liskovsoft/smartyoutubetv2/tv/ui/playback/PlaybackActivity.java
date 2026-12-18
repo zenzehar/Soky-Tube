@@ -182,26 +182,6 @@ public class PlaybackActivity extends LeanbackActivity {
     }
 
     /** Explicit touch control independent of the accelerometer setting. */
-    void minimiseMobileInApp() {
-        if (mMobileWatch != null && !isInPipMode()) mMobileWatch.minimiseInApp();
-    }
-
-    void expandMobileDock() {
-        if (mMobileWatch != null) mMobileWatch.expandDock();
-    }
-
-    void updateMobileDock() {
-        if (mMobileWatch != null) mMobileWatch.updateDock();
-    }
-
-    @Override public void onBackPressed() {
-        if (mMobileWatch != null && mMobileWatch.isDocked()) {
-            expandMobileDock();
-            return;
-        }
-        super.onBackPressed();
-    }
-
     void toggleMobileFullscreen() {
         if (MobileUi.isHandheld(this) && mMobileWatch != null && !isInPipMode())
             mMobileWatch.toggleFullscreen();
@@ -465,32 +445,44 @@ public class PlaybackActivity extends LeanbackActivity {
         moveTaskToBack(true);
     }
 
-    private boolean homeAfterExplicitPip;
+    private final MobilePipDestination pipDestination = new MobilePipDestination();
 
     private void finishExplicitMinimise() {
-        if (!homeAfterExplicitPip || !isInPipMode() || isFinishing()) return;
-        homeAfterExplicitPip = false;
+        int target = pipDestination.consume(isInPipMode(), isFinishing());
+        if (target == MobilePipDestination.NONE) return;
         try {
-            startActivity(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
-        } catch (android.content.ActivityNotFoundException | SecurityException ignored) {
-            // Leave system PiP active on launchers that block the Home intent.
+            if (target == MobilePipDestination.BROWSE) {
+                MobileDock.showBrowse(this);
+            } else {
+                startActivity(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            }
+        } catch (RuntimeException unavailable) {
+            Log.w(TAG, "PiP active but destination unavailable");
         }
     }
 
+    private void pipUnavailable() {
+        pipDestination.clear();
+        if (mMobileWatch != null) mMobileWatch.onPlayerWindowFocusRestored();
+        android.widget.Toast.makeText(this, "Picture-in-picture unavailable. Check the app’s PiP permission.",
+                android.widget.Toast.LENGTH_SHORT).show();
+    }
+
     public void enterMobilePip(boolean browse) {
-        if (browse) { minimiseMobileInApp(); return; }
         if (mMobileWatch != null && mPlaybackFragment != null) mPlaybackFragment.checkpointMobilePosition();
         if (!MobileUi.isHandheld(this) || mPlaybackFragment == null ||
                 Build.VERSION.SDK_INT < 26 || !getPackageManager()
-                .hasSystemFeature(android.content.pm.PackageManager.FEATURE_PICTURE_IN_PICTURE))
+                .hasSystemFeature(android.content.pm.PackageManager.FEATURE_PICTURE_IN_PICTURE)) {
+            pipUnavailable();
             return;
+        }
         if (isInPipMode()) return;
         mMobileAudioOnly = false;
         MobilePlaybackService.setExplicitAudioOnly(false);
         mMobilePipTransition = true;
         MobilePlaybackService.setFloatingPlaybackExpected(true);
-        homeAfterExplicitPip = true;
+        pipDestination.begin(browse);
         mPlaybackFragment.keepMobilePlaybackInBackground(true);
         MobilePlaybackService.start(this);
         try {
@@ -507,19 +499,19 @@ public class PlaybackActivity extends LeanbackActivity {
                 mMobilePipSessionActive = true;
                 // Do not assume Android completes the transition in 180 ms.
                 // This fallback handles OEMs that delay/omit that callback.
-                if (!browse) getWindow().getDecorView().postDelayed(this::finishExplicitMinimise, 650);
+                getWindow().getDecorView().postDelayed(this::finishExplicitMinimise, 650);
             } else {
                 mMobilePipTransition = false;
                 MobilePlaybackService.setFloatingPlaybackExpected(false);
-                homeAfterExplicitPip = false;
+                pipUnavailable();
                 mPlaybackFragment.keepMobilePlaybackInBackground(false);
                 MobilePlaybackService.stop(this);
             }
-        } catch (IllegalStateException | IllegalArgumentException e) {
+        } catch (IllegalStateException | IllegalArgumentException | SecurityException e) {
             Log.e(TAG, "Mobile PiP unavailable: " + e.getMessage());
             mMobilePipTransition = false;
             MobilePlaybackService.setFloatingPlaybackExpected(false);
-            homeAfterExplicitPip = false;
+            pipUnavailable();
             mPlaybackFragment.keepMobilePlaybackInBackground(false);
             MobilePlaybackService.stop(this);
         }
@@ -578,7 +570,7 @@ public class PlaybackActivity extends LeanbackActivity {
         }
         try {
             setPictureInPictureParams(params.build());
-        } catch (IllegalStateException | IllegalArgumentException e) {
+        } catch (IllegalStateException | IllegalArgumentException | SecurityException e) {
             Log.e(TAG, "Unable to update PiP parameters: " + e.getMessage());
         }
     }
@@ -689,10 +681,6 @@ public class PlaybackActivity extends LeanbackActivity {
 
     @Override
     public boolean dispatchKeyEvent(KeyEvent event) {
-        if (event.getKeyCode() == KeyEvent.KEYCODE_BACK && mMobileWatch != null && mMobileWatch.isDocked()) {
-            if (event.getAction() == KeyEvent.ACTION_UP && !event.isCanceled()) expandMobileDock();
-            return true;
-        }
         if (mPlaybackFragment != null) {
             mPlaybackFragment.onDispatchKeyEvent(event);
         }
@@ -978,7 +966,7 @@ public class PlaybackActivity extends LeanbackActivity {
                 }
                 getWindow().getDecorView().post(this::finishExplicitMinimise);
             } else {
-                homeAfterExplicitPip = false;
+                pipDestination.clear();
                 // PiP=false can mean expand or dismissal. Only a resumed,
                 // visible playback screen is an expansion; otherwise the
                 // original player and foreground audio must terminate.
@@ -1025,7 +1013,7 @@ public class PlaybackActivity extends LeanbackActivity {
                 MobilePlaybackService.start(this);
                 if (Build.VERSION.SDK_INT < 31) {
                     enterMobilePip(false);
-                    homeAfterExplicitPip = false;
+                    pipDestination.clear();
                 } else {
                     // Home does NOT necessarily deliver PiP=true before onStop.
                     // Prevent the PiP-dismissal path from pausing a still-playing

@@ -72,20 +72,24 @@ final class MobileCommentsSheet {
         headingLp.setMargins(dp(10),0,0,0);
         toolbar.addView(heading,headingLp);
         countLabel = heading;
-        TextView sort = label("Default ▾", 14, MobileAppearance.accent(activity), true);
-        sort.setGravity(Gravity.CENTER);
-        sort.setContentDescription("Sort loaded comments");
-        toolbar.addView(sort, new LinearLayout.LayoutParams(dp(112), dp(48)));
-        sort.setOnClickListener(v -> new android.app.AlertDialog.Builder(activity)
-                .setTitle("Sort loaded comments")
-                .setSingleChoiceItems(new String[]{"Default order", "With replies first"},
-                        repliesFirst ? 1 : 0, (d,i) -> {
-                            d.dismiss();
-                            repliesFirst = i == 1;
-                            sort.setText(repliesFirst ? "Replies first ▾" : "Default ▾");
-                            redraw();
-                            scrollToTop();
-                        }).show());
+        LinearLayout filters = new LinearLayout(activity);
+        filters.setPadding(dp(6),0,0,dp(6));
+        sheet.addView(filters);
+        TextView first = label("Top",14,MobileAppearance.ink(activity),true);
+        TextView replies = label("Replies first",14,MobileAppearance.ink(activity),true);
+        filters.addView(first);
+        filters.addView(replies);
+        View.OnClickListener choose = v -> {
+            repliesFirst = v == replies;
+            styleFilter(first,!repliesFirst);
+            styleFilter(replies,repliesFirst);
+            redraw();
+            scrollToTop();
+        };
+        first.setOnClickListener(choose);
+        replies.setOnClickListener(choose);
+        styleFilter(first,true);
+        styleFilter(replies,false);
         TextView close = label("×",30,MobileAppearance.ink(activity),false);
         close.setGravity(Gravity.CENTER);
         close.setContentDescription("Close comments");
@@ -157,6 +161,20 @@ final class MobileCommentsSheet {
         receiver.onStart();
     }
 
+    private void styleFilter(TextView view, boolean active) {
+        GradientDrawable fill = new GradientDrawable();
+        fill.setCornerRadius(dp(9));
+        fill.setColor(active ? MobileAppearance.ink(activity) : MobileAppearance.surface(activity));
+        view.setBackground(fill);
+        view.setTextColor(active ? MobileAppearance.background(activity) : MobileAppearance.ink(activity));
+        view.setPadding(dp(14),0,dp(14),0);
+        view.setGravity(Gravity.CENTER);
+        view.setSelected(active);
+        LinearLayout.LayoutParams size = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,dp(40));
+        size.setMarginEnd(dp(8));
+        view.setLayoutParams(size);
+    }
+
     private void resizeSheet() {
         if (closed || dialog.getWindow() == null || activity.isFinishing()) return;
         int contentWidth = activity.getWindow().getDecorView().getWidth();
@@ -176,6 +194,16 @@ final class MobileCommentsSheet {
                 : ViewGroup.LayoutParams.MATCH_PARENT;
         int height = Math.max(1,Math.min(contentHeight,
                 Math.max(dp(140),Math.round(contentHeight * .82f))));
+        View video = activity.findViewById(com.liskovsoft.smartyoutubetv2.tv.R.id.mobile_player_frame);
+        if (video != null && video.getHeight() > 0 && contentHeight > contentWidth) {
+            int[] location = new int[2];
+            video.getLocationInWindow(location);
+            int available = contentHeight - location[1] - video.getHeight();
+            if (available >= dp(210)) {
+                height = available;
+                dialog.getWindow().clearFlags(android.view.WindowManager.LayoutParams.FLAG_DIM_BEHIND);
+            }
+        }
         dialog.getWindow().setLayout(width,height);
     }
 

@@ -33,11 +33,9 @@ final class MobileWatchPage {
     private final PlaybackActivity activity;
     private final PlaybackFragment player;
     private final FrameLayout screen;
-    private MobileDock dock;
-    private boolean docked;
     private final FrameLayout videoFrame;
     private final FrameLayout below;
-    private final TextView title, metadata, author;
+    private final TextView title, metadata, author, avatar;
     private final MobileVideoFeed feed;
     private final LinearLayout chapterSection;
     private final LinearLayout chapterList;
@@ -74,7 +72,8 @@ final class MobileWatchPage {
 
         title = new TextView(activity);
         title.setTextColor(MobileAppearance.ink(activity));
-        title.setTextSize(20);
+        title.setTextSize(18);
+        title.setTextDirection(View.TEXT_DIRECTION_FIRST_STRONG);
         title.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         title.setMaxLines(2);
         title.setEllipsize(TextUtils.TruncateAt.END);
@@ -86,12 +85,14 @@ final class MobileWatchPage {
 
         metadata = new TextView(activity);
         metadata.setTextColor(MobileAppearance.muted(activity));
-        metadata.setTextSize(12);
+        metadata.setTextSize(13);
         metadata.setMaxLines(2);
         LinearLayout.LayoutParams metaParams = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         metaParams.topMargin = dp(6);
-        description.addView(metadata, metaParams);
+        LinearLayout info = new LinearLayout(activity);
+        info.setGravity(Gravity.CENTER_VERTICAL);
+        description.addView(info, metaParams);
 
         LinearLayout channelRow = new LinearLayout(activity);
         channelRow.setGravity(Gravity.CENTER_VERTICAL);
@@ -100,29 +101,32 @@ final class MobileWatchPage {
         channelParams.topMargin = dp(8);
         description.addView(channelRow, channelParams);
 
-        TextView avatar = new TextView(activity);
+        avatar = new TextView(activity);
         avatar.setText("S");
         avatar.setTextColor(Color.WHITE);
         avatar.setTextSize(18);
         avatar.setGravity(Gravity.CENTER);
         avatar.setBackground(rounded(0xFF385C7D, 30));
-        channelRow.addView(avatar, new LinearLayout.LayoutParams(dp(40), dp(40)));
+        channelRow.addView(avatar, new LinearLayout.LayoutParams(dp(34), dp(34)));
 
         author = new TextView(activity);
         author.setTextColor(MobileAppearance.ink(activity));
-        author.setTextSize(15);
+        author.setTextSize(13);
         author.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         author.setMaxLines(1);
         author.setEllipsize(TextUtils.TruncateAt.END);
-        LinearLayout.LayoutParams authorParams = new LinearLayout.LayoutParams(0,
-                LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
-        authorParams.setMargins(dp(10), 0, dp(6), 0);
-        channelRow.addView(author, authorParams);
+        author.setMaxWidth(dp(154));
+        author.setPadding(0,0,dp(8),0);
+        info.addView(author);
+        info.addView(metadata,new LinearLayout.LayoutParams(0,ViewGroup.LayoutParams.WRAP_CONTENT,1f));
         avatar.setOnClickListener(v -> player.mobileAction(R.id.action_channel));
         author.setOnClickListener(v -> player.mobileAction(R.id.action_channel));
 
-        TextView subscribe = pill("Subscribe", MobileAppearance.BRAND, Color.WHITE);
-        channelRow.addView(subscribe, new LinearLayout.LayoutParams(dp(105), dp(39)));
+        TextView subscribe = pill("Subscribe", MobileAppearance.ink(activity), MobileAppearance.background(activity));
+        LinearLayout.LayoutParams subParams = new LinearLayout.LayoutParams(dp(88),dp(34));
+        subParams.setMarginStart(dp(7));
+        subscribe.setTextSize(13);
+        channelRow.addView(subscribe, subParams);
         subscribe.setOnClickListener(v -> player.mobileAction(R.id.action_subscribe));
 
         HorizontalScrollView actionsScroll = new HorizontalScrollView(activity);
@@ -155,24 +159,18 @@ final class MobileWatchPage {
                         }
                     }).show();
         });
-        addPill(actions, "Captions", () -> player.mobileAction(R.id.lb_control_closed_captioning));
-        addPill(actions, "Comments", player::openMobileComments);
-        addPill(actions, "Settings", touchControls::openSettings);
-        addPill(actions, "PiP", () -> activity.enterMobilePip(false));
-        LinearLayout.LayoutParams actionParams = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, dp(52));
-        actionParams.topMargin = dp(8);
-        description.addView(actionsScroll, actionParams);
+        addPill(actions, "More", touchControls::openSettings);
+        actionsScroll.setFillViewport(true);
+        actions.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
+        channelRow.addView(actionsScroll, new LinearLayout.LayoutParams(0, dp(48),1f));
 
-        // Like the YouTube phone watch page: comments are in the content
-        // column, not hidden in the TV player-button strip.
         LinearLayout commentsCard = new LinearLayout(activity);
         commentsCard.setOrientation(LinearLayout.VERTICAL);
-        commentsCard.setPadding(dp(16),dp(12),dp(16),dp(12));
+        commentsCard.setPadding(dp(12),dp(9),dp(12),dp(9));
         commentsCard.setBackground(rounded(MobileAppearance.surface(activity), 16));
         LinearLayout.LayoutParams commentsParams = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, dp(84));
-        commentsParams.topMargin = dp(10);
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(76));
+        commentsParams.topMargin = dp(4);
         description.addView(commentsCard,commentsParams);
         TextView commentsHeading = new TextView(activity);
         commentsHeading.setText("Comments    ›");
@@ -184,7 +182,9 @@ final class MobileWatchPage {
         commentsHint.setText("View comments for this video");
         commentsHint.setTextSize(13);
         commentsHint.setTextColor(MobileAppearance.muted(activity));
-        commentsHint.setPadding(0,dp(7),0,0);
+        commentsHint.setBackground(rounded(MobileAppearance.background(activity),14));
+        commentsHint.setPadding(dp(12),dp(4),dp(12),dp(4));
+        commentsHeading.setPadding(0,0,0,dp(5));
         commentsCard.addView(commentsHint);
         commentsCard.setContentDescription("Open video comments");
         commentsCard.setOnClickListener(v -> player.openMobileComments());
@@ -212,19 +212,14 @@ final class MobileWatchPage {
         chapterScroll.addView(chapterList);
         chapterSection.addView(chapterScroll);
 
-        TextView nextHeader = new TextView(activity);
-        nextHeader.setText("Suggested videos");
-        nextHeader.setTextColor(MobileAppearance.ink(activity));
-        nextHeader.setTextSize(17);
-        nextHeader.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
-        nextHeader.setPadding(0, dp(12), 0, dp(9));
-        description.addView(nextHeader);
-
-        feed = new MobileVideoFeed(activity, player::openMobileSuggestion, true);
+        feed = new MobileVideoFeed(activity, player::openMobileSuggestion, false);
         feed.setOnVideoVisible(player::onMobileSuggestionVisible);
         feed.setOnRefresh(player::refreshMobileSuggestions);
-        description.addView(feed.getView(), new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
+        LinearLayout.LayoutParams listParams = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f);
+        listParams.setMargins(-dp(14),dp(12),-dp(14),0);
+        description.setClipToPadding(false);
+        description.addView(feed.getView(), listParams);
 
         // Recalculate 16:9 height and native controls on every genuine
         // window-width change (foldables, freeform/split-screen, rotation).
@@ -271,11 +266,16 @@ final class MobileWatchPage {
         return view;
     }
     private void addPill(LinearLayout row, String text, Runnable callback) {
-        TextView pill = pill(text, MobileAppearance.surface(activity), MobileAppearance.ink(activity));
-        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(44));
-        params.setMarginEnd(dp(8));
-        pill.setPadding(dp(16),0,dp(16),0);
-        row.addView(pill, params);
+        android.widget.ImageButton pill = new android.widget.ImageButton(activity);
+        pill.setContentDescription(text);
+        pill.setImageResource("Share".equals(text) ? R.drawable.soky_share :
+                "Save".equals(text) ? R.drawable.soky_save :
+                "More".equals(text) ? R.drawable.mobile_ic_more : R.drawable.soky_like);
+        if ("Dislike".equals(text)) pill.setRotation(180f);
+        pill.setBackground(MobileAppearance.ripple(activity, Color.TRANSPARENT, 22));
+        pill.setColorFilter(MobileAppearance.ink(activity));
+        pill.setPadding(dp(9),dp(9),dp(9),dp(9));
+        row.addView(pill,new LinearLayout.LayoutParams(dp(44),dp(48)));
         pill.setOnClickListener(v -> callback.run());
     }
     void onVideoChanged(Video video) {
@@ -284,7 +284,10 @@ final class MobileWatchPage {
         CharSequence second = video.getSecondTitleFull();
         metadata.setText(second == null ? "" : second);
         String name = video.getAuthor();
-        author.setText(name != null ? name : "Channel");
+        author.setText(!TextUtils.isEmpty(name) ? name : "Channel");
+        avatar.setText(TextUtils.isEmpty(name) ? "S" : name.substring(0,name.offsetByCodePoints(0,1)));
+        if (!TextUtils.isEmpty(name) && second != null && second.toString().startsWith(name))
+            metadata.setText(second.toString().substring(name.length()).replaceFirst("^[ ·•|]+",""));
         boolean wasShort = isShortVideo;
         isShortVideo = video.isShorts;
         if (wasShort != isShortVideo) videoFrame.post(this::applyLayout);
@@ -335,36 +338,7 @@ final class MobileWatchPage {
     void onSuggestions(ObjectAdapter rows) {
         feed.scheduleRows(rows);
     }
-    boolean isDocked() { return docked; }
-
-    void minimiseInApp() {
-        if (docked || inPip || activity.isFinishing()) return;
-        player.checkpointMobilePosition();
-        if (dock == null) dock = new MobileDock(activity, player, screen, videoFrame, this::expandDock);
-        docked = true;
-        touchControls.setDocked(true);
-        below.setVisibility(View.GONE);
-        dock.show();
-        dock.layout(screen.getWidth(), screen.getHeight(), true);
-    }
-
-    void updateDock() { if (docked) dock.update(); }
-
-    void expandDock() {
-        if (!docked) return;
-        docked = false;
-        dock.hide();
-        touchControls.clearTransitionTransformImmediately();
-        touchControls.setDocked(false);
-        applyLayout();
-    }
-
     void setPipMode(boolean pip) {
-        if (pip && docked) {
-            docked = false;
-            dock.hide();
-            touchControls.setDocked(false);
-        }
         inPip = pip;
         touchControls.setVisible(false);
         if (pip) touchControls.finishPipHandoff();
@@ -383,7 +357,7 @@ final class MobileWatchPage {
     }
 
     void onPlayerWindowFocusRestored() {
-        if (inPip || docked) return;
+        if (inPip) return;
         touchControls.clearTransitionTransformImmediately();
         videoFrame.postInvalidateOnAnimation();
     }
@@ -423,14 +397,11 @@ final class MobileWatchPage {
             FrameLayout.LayoutParams body = (FrameLayout.LayoutParams) below.getLayoutParams();
             body.topMargin = params.height;
             below.setLayoutParams(body);
-            below.setVisibility(docked ? View.GONE : View.VISIBLE);
+            below.setVisibility(View.VISIBLE);
             // No legacy TV-style fullscreen flags are reapplied in portrait.
         }
         videoFrame.setLayoutParams(params);
         touchControls.setFullscreenState(landscape);
-        if (docked) videoFrame.post(() -> {
-            if (docked) dock.layout(screen.getWidth(),screen.getHeight(),false);
-        });
     }
 
     /** One predictable fullscreen/restore action, irrespective of rotation sensor. */
@@ -446,6 +417,6 @@ final class MobileWatchPage {
     // All player-control lifecycle operations belong to the native fragment.
     void resume() { touchControls.resume(); }
     void stop() { touchControls.pause(); }
-    void release() { if (dock != null) dock.release(); touchControls.release(); }
+    void release() { touchControls.release(); }
     void setControlsShown(boolean visible) { touchControls.setVisible(visible); }
 }

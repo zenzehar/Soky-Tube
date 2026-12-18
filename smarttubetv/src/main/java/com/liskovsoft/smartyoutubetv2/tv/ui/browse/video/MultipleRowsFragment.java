@@ -105,6 +105,10 @@ public abstract class MultipleRowsFragment extends RowsSupportFragment implement
         mMobileFeed = new MobileVideoFeed(requireContext(), video -> {
             if (mMainPresenter != null) mMainPresenter.onVideoItemClicked(video);
         }, true);
+        if (this instanceof com.liskovsoft.smartyoutubetv2.tv.ui.channel.ChannelFragment) {
+            mMobileFeed.setChannelHeader(com.liskovsoft.smartyoutubetv2.common.app.presenters
+                    .ChannelPresenter.instance(requireContext()).getChannel());
+        }
         mMobileFeed.setBottomInsetDp(16);
         mMobileFeed.setOnRefresh(() ->
                 BrowsePresenter.instance(requireContext()).refreshMobile(false));

@@ -83,17 +83,7 @@ final class MobileTouchPlayerControls {
     private boolean draggingToPip;
     private final MobilePlayerGesturePolicy seeks = new MobilePlayerGesturePolicy();
     private boolean controlsLocked;
-    private boolean docked;
     private long lastCheckpoint;
-    void setDocked(boolean active) {
-        docked = active;
-        finishHold();
-        seeks.reset();
-        hideGestureStatus.run();
-        root.setContentDescription(active ? "Expand video" : null);
-        root.setOnClickListener(active ? v -> activity.expandMobileDock() : null);
-        setVisible(!active);
-    }
     private boolean fullscreenMode;
     private boolean multiTouch;
     private boolean holdActive;
@@ -249,10 +239,6 @@ final class MobileTouchPlayerControls {
             }
             @Override public boolean onTouch(View view, MotionEvent event) {
                 int action = event.getActionMasked();
-                if (docked) {
-                    if (action == MotionEvent.ACTION_UP) view.performClick();
-                    return true;
-                }
                 if (controlsLocked) return true;
                 if (action == MotionEvent.ACTION_DOWN) {
                     multiTouch = false;
@@ -364,9 +350,7 @@ final class MobileTouchPlayerControls {
                     draggingToPip = false;
                     if (captured) {
                         if (complete) {
-                            // Commit before releasing the touch. Never wait for an animation
-                            // callback to start another Activity or enter Android system PiP.
-                            activity.minimiseMobileInApp();
+                            activity.enterMobilePip(true);
                         } else {
                             resetPipTransform();
                         }
@@ -386,11 +370,10 @@ final class MobileTouchPlayerControls {
         FrameLayout.LayoutParams topParams = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(56), Gravity.TOP);
         root.addView(top, topParams);
-        addButton(top, R.drawable.mobile_ic_back, "Back", activity::onBackPressed, 54);
+        addButton(top, R.drawable.soky_down, "Minimise to phone home screen", () -> activity.enterMobilePip(false), 48);
         View filler = new View(activity);
         top.addView(filler, new LinearLayout.LayoutParams(0, 1, 1f));
-        addButton(top, R.drawable.mobile_ic_pip, "Minimise to phone home screen",
-                () -> activity.enterMobilePip(false), 54);
+        addButton(top, R.drawable.soky_cc, "Captions", this::showCaptions, 48);
         addButton(top, R.drawable.mobile_ic_settings, "Settings", this::showOptions, 54);
 
         center = new LinearLayout(activity);
@@ -492,7 +475,7 @@ final class MobileTouchPlayerControls {
         FrameLayout.LayoutParams fullscreenPos = new FrameLayout.LayoutParams(
                 dp(54), dp(54), Gravity.END | Gravity.BOTTOM);
         fullscreenPos.rightMargin = dp(10);
-        fullscreenPos.bottomMargin = dp(68);
+        fullscreenPos.bottomMargin = dp(29);
         root.addView(fullscreen, fullscreenPos);
         fullscreen.setOnClickListener(v -> {
             activity.toggleMobileFullscreen();
@@ -686,15 +669,11 @@ final class MobileTouchPlayerControls {
         if (tracks != null) for (FormatItem track : tracks)
             if (track != null && track.isSelected() && track.getLanguage() != null)
                 captions = track.getLanguage();
-        long timer = MobileSleepTimer.remainingMs();
         showSheet("Playback settings", null,
                 new String[]{"Quality    ·    " + quality + "   ›", "Playback speed    ·    " +
                         String.format(Locale.getDefault(), "%.2f×", player.getSpeed()) + "   ›",
-                        "Captions    ·    " + captions + "   ›", "Audio track   ›",
-                        "Sleep timer    ·    " + (timer > 0 ? format(timer) : "Off") + "   ›",
-                        "Lock touch controls", "More settings   ›"},
+                        "Captions    ·    " + captions + "   ›", "Lock screen", "More   ›"},
                 new Runnable[]{this::showQuality, this::showSpeeds, this::showCaptions,
-                        this::showAudioLanguage, this::showSleepTimer,
                         () -> setControlsLocked(true), this::showAdvancedOptions});
     }
 
@@ -828,12 +807,14 @@ final class MobileTouchPlayerControls {
     }
 
     private void showAdvancedOptions() {
+        long timer = MobileSleepTimer.remainingMs();
         showSheet("More settings", null,
-                new String[]{"Loop video", "Screen zoom    ·    " + zoomPercent + "%   ›",
+                new String[]{"Loop video", "Sleep timer    ·    " + (timer > 0 ? format(timer) : "Off") + "   ›",
+                        "Audio track   ›", "Screen zoom    ·    " + zoomPercent + "%   ›",
                         "Audio quality   ›", "Chapters   ›", "Background audio",
                         "Minimise to system PiP", "SponsorBlock settings   ›",
                         "Video information", "Copy playback diagnostics"},
-                new Runnable[]{() -> runAction(R.id.action_repeat), this::showZoom,
+                new Runnable[]{() -> runAction(R.id.action_repeat), this::showSleepTimer, this::showAudioLanguage, this::showZoom,
                         this::showAudioQuality, this::showChapters, activity::startMobileBackgroundAudio,
                         () -> activity.enterMobilePip(false),
                         () -> com.liskovsoft.smartyoutubetv2.common.app.presenters.settings
@@ -1011,17 +992,25 @@ final class MobileTouchPlayerControls {
         layout.setOrientation(LinearLayout.VERTICAL);
         layout.setPadding(dp(16),dp(10),dp(16),dp(14));
         GradientDrawable sheetBackground = new GradientDrawable();
-        sheetBackground.setColor(0xFF20252A);
+        sheetBackground.setColor(0xFF101113);
         int corner = dp(24);
         sheetBackground.setCornerRadii(new float[]{corner,corner,corner,corner,0,0,0,0});
         layout.setBackground(sheetBackground);
+        View handle = new View(activity);
+        GradientDrawable grip = new GradientDrawable();
+        grip.setCornerRadius(dp(2));
+        grip.setColor(0xFF555659);
+        handle.setBackground(grip);
+        LinearLayout.LayoutParams gripSize = new LinearLayout.LayoutParams(dp(40),dp(4));
+        gripSize.gravity = Gravity.CENTER_HORIZONTAL;
+        layout.addView(handle,gripSize);
         LinearLayout sheetHeader = new LinearLayout(activity);
         sheetHeader.setGravity(Gravity.CENTER_VERTICAL);
         layout.addView(sheetHeader,new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,dp(52)));
         Runnable parentSheet = title.startsWith("Advanced · Quality") ? this::showQuality :
                 ("Audio quality".equals(title) || "Screen zoom".equals(title) ||
-                 "Chapters".equals(title)) ? this::showAdvancedOptions : this::showOptions;
+                 "Sleep timer".equals(title) || "Audio language".equals(title) || "Chapters".equals(title)) ? this::showAdvancedOptions : this::showOptions;
         if (!"Playback settings".equals(title)) {
             sheet.setOnKeyListener((dialog, key, event) -> {
                 if (key != android.view.KeyEvent.KEYCODE_BACK) return false;
@@ -1077,7 +1066,23 @@ final class MobileTouchPlayerControls {
         for (int i=0;i<labels.length;i++) {
             final Runnable action = actions[i];
             TextView row = new TextView(activity);
-            row.setText(labels[i]);
+            String label = labels[i];
+            int icon = label.startsWith("Quality") ? R.drawable.soky_quality :
+                    label.startsWith("Playback speed") ? R.drawable.soky_speed :
+                    label.startsWith("Captions") ? R.drawable.soky_cc :
+                    label.startsWith("Lock screen") ? R.drawable.soky_lock :
+                    label.startsWith("Loop video") ? R.drawable.soky_loop :
+                    label.startsWith("Sleep timer") ? R.drawable.soky_moon :
+                    label.startsWith("More   ") ? R.drawable.mobile_ic_settings :
+                    label.startsWith("Minimise") ? R.drawable.mobile_ic_pip : 0;
+            if (icon != 0) {
+                android.graphics.drawable.Drawable glyph = activity.getDrawable(icon).mutate();
+                glyph.setTint(Color.WHITE);
+                glyph.setBounds(0,0,dp(23),dp(23));
+                row.setCompoundDrawablesRelative(glyph,null,null,null);
+                row.setCompoundDrawablePadding(dp(20));
+            }
+            row.setText(label);
             row.setTextColor(labels[i].contains("✓") ? 0xFF64D4C5 : Color.WHITE);
             row.setBackground(com.liskovsoft.smartyoutubetv2.tv.ui.common.MobileAppearance
                     .ripple(activity, Color.TRANSPARENT, 12));
@@ -1196,7 +1201,6 @@ final class MobileTouchPlayerControls {
         preferOriginalAudioOnce();
         boolean playing = player.getPlayWhenReady();
         if (lastMediaPlaying == null || lastMediaPlaying != playing) {
-            if (docked) activity.updateMobileDock();
             if (!playing && Boolean.TRUE.equals(lastMediaPlaying)) player.checkpointMobilePosition();
             lastMediaPlaying = playing;
             MobilePlaybackService.refresh();
@@ -1256,7 +1260,7 @@ final class MobileTouchPlayerControls {
         if (heightPx <= 0) return;
         boolean compact = MobileUi.compactTouchPlayer(heightPx /
                 Math.max(0.1f, activity.getResources().getDisplayMetrics().density));
-        top.setVisibility(visible && !compact ? View.VISIBLE : View.GONE);
+        top.setVisibility(visible && heightPx >= dp(152) ? View.VISIBLE : View.GONE);
         center.setVisibility(visible ? View.VISIBLE : View.GONE);
         bottom.setVisibility(visible ? View.VISIBLE : View.GONE);
         fullscreen.setVisibility(visible ? View.VISIBLE : View.GONE);
@@ -1296,7 +1300,7 @@ final class MobileTouchPlayerControls {
     }
 
     void setVisible(boolean visible) {
-        visible = visible && !controlsLocked && !docked;
+        visible = visible && !controlsLocked;
         this.visible = visible;
         top.setVisibility(visible ? View.VISIBLE : View.GONE);
         center.setVisibility(visible ? View.VISIBLE : View.GONE);

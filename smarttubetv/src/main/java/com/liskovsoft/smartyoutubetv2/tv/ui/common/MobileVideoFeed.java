@@ -164,6 +164,43 @@ public final class MobileVideoFeed {
     }
 
     private int dp(float value) { return MobileUi.dp(context, value); }
+    private boolean channelMode;
+
+    public void setChannelHeader(Video channel) {
+        if (channelMode || channel == null) return;
+        channelMode = true;
+        String name = TextUtils.isEmpty(channel.getAuthor()) ? channel.getTitle() : channel.getAuthor();
+        if (TextUtils.isEmpty(name)) return;
+        LinearLayout header = new LinearLayout(context);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        header.setPadding(dp(16),dp(16),dp(16),dp(12));
+        TextView initial = new TextView(context);
+        initial.setText(name.substring(0,name.offsetByCodePoints(0,1)));
+        initial.setTextSize(25);
+        initial.setTextColor(Color.WHITE);
+        initial.setGravity(Gravity.CENTER);
+        initial.setBackground(rounded(0xFF285A63,34));
+        header.addView(initial,new LinearLayout.LayoutParams(dp(64),dp(64)));
+        LinearLayout labels = new LinearLayout(context);
+        labels.setOrientation(LinearLayout.VERTICAL);
+        labels.setPadding(dp(14),0,0,0);
+        TextView heading = new TextView(context);
+        heading.setText(name);
+        heading.setTextSize(23);
+        heading.setMaxLines(2);
+        heading.setTypeface(Typeface.DEFAULT,Typeface.BOLD);
+        heading.setTextColor(INK);
+        labels.addView(heading);
+        if (!TextUtils.isEmpty(channel.subscriberCount)) {
+            TextView subs = new TextView(context);
+            subs.setText(channel.subscriberCount);
+            subs.setTextColor(SUBTEXT);
+            labels.addView(subs);
+        }
+        header.addView(labels);
+        root.addView(header,0);
+    }
+
     public View getView() { return root; }
     public void setOnVideoVisible(OnVideoVisible callback) { onVideoVisible = callback; }
     public void setOnRefresh(Runnable listener) {
@@ -332,14 +369,14 @@ public final class MobileVideoFeed {
         @NonNull @Override
         public VideoHolder onCreateViewHolder(@NonNull ViewGroup parent, int viewType) {
             LinearLayout card = new LinearLayout(context);
-            card.setOrientation(LinearLayout.VERTICAL);
+            card.setOrientation(channelMode ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
             card.setLayoutParams(new GridLayoutManager.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
             card.setBackground(MobileAppearance.ripple(context, BACKGROUND, 14));
-            card.setPadding(dp(10), 0, dp(10), dp(10));
+            card.setPadding(channelMode ? dp(12) : 0, 0, 0, dp(10));
 
             AspectFrame imageFrame = new AspectFrame(context);
-            imageFrame.setBackground(rounded(MobileAppearance.surface(context), 14));
+            imageFrame.setBackground(rounded(MobileAppearance.surface(context), channelMode ? 8 : 0));
             imageFrame.setClipToOutline(true);
             ImageView image = new ImageView(context);
             image.setScaleType(ImageView.ScaleType.CENTER_CROP);
@@ -364,10 +401,10 @@ public final class MobileVideoFeed {
             imageFrame.addView(watched, new FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, dp(4), Gravity.BOTTOM));
             card.addView(imageFrame, new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+                    channelMode ? dp(140) : ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
             LinearLayout details = new LinearLayout(context);
-            details.setPadding(dp(12), dp(12), dp(8), dp(12));
+            details.setPadding(channelMode ? 0 : dp(12), channelMode ? 0 : dp(12), dp(4), dp(8));
             details.setGravity(Gravity.TOP | Gravity.START);
             TextView avatar = new TextView(context);
             avatar.setGravity(Gravity.CENTER);
@@ -375,7 +412,7 @@ public final class MobileVideoFeed {
             avatar.setTextSize(16);
             avatar.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
             avatar.setBackground(rounded(0xFF243C72, 28));
-            details.addView(avatar, new LinearLayout.LayoutParams(dp(42), dp(42)));
+            if (!channelMode) details.addView(avatar, new LinearLayout.LayoutParams(dp(36), dp(36)));
 
             LinearLayout labels = new LinearLayout(context);
             labels.setOrientation(LinearLayout.VERTICAL);
@@ -384,14 +421,15 @@ public final class MobileVideoFeed {
             labelsParams.setMargins(dp(11), 0, dp(5), 0);
             details.addView(labels, labelsParams);
             TextView title = new TextView(context);
-            title.setTextSize(16);
+            title.setTextSize(channelMode ? 14 : 16);
+            title.setTextDirection(View.TEXT_DIRECTION_FIRST_STRONG);
             title.setTextColor(INK);
             title.setMaxLines(2);
             title.setEllipsize(TextUtils.TruncateAt.END);
             title.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
             labels.addView(title);
             TextView metadata = new TextView(context);
-            metadata.setTextSize(12);
+            metadata.setTextSize(channelMode ? 12 : 13);
             metadata.setTextColor(SUBTEXT);
             metadata.setMaxLines(2);
             metadata.setEllipsize(TextUtils.TruncateAt.END);
@@ -407,7 +445,8 @@ public final class MobileVideoFeed {
             more.setGravity(Gravity.CENTER);
             more.setContentDescription("More options for video");
             details.addView(more, new LinearLayout.LayoutParams(dp(42), dp(48)));
-            card.addView(details);
+            if (channelMode) card.addView(details,new LinearLayout.LayoutParams(0,ViewGroup.LayoutParams.WRAP_CONTENT,1f));
+            else card.addView(details);
 
             return new VideoHolder(card, image, duration, title, metadata, avatar, more, watched);
         }

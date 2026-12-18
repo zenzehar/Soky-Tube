@@ -139,6 +139,14 @@ public class BrowseActivity extends LeanbackActivity {
                 ViewGroupHeight(), 1f));
         mMobileTitle.setOnClickListener(v -> selectHome());
 
+        ImageButton explore = icon(R.drawable.mobile_ic_more, "Discover and Shorts");
+        mMobileToolbar.addView(explore, new LinearLayout.LayoutParams(dp(48), dp(48)));
+        explore.setOnClickListener(v -> {
+            android.widget.PopupMenu menu = new android.widget.PopupMenu(this, v);
+            menu.getMenu().add("Discover").setOnMenuItemClickListener(i -> { showDiscoveryPage(); return true; });
+            menu.getMenu().add("Shorts").setOnMenuItemClickListener(i -> selectNamedSection("shorts", v));
+            menu.show();
+        });
         ImageButton searchButton = icon(R.drawable.mobile_ic_search, "Search");
         mMobileToolbar.addView(searchButton, new LinearLayout.LayoutParams(dp(48), dp(48)));
         searchButton.setOnClickListener(v -> onSearchRequested());
@@ -149,10 +157,9 @@ public class BrowseActivity extends LeanbackActivity {
         mMobileBottomBar.setOrientation(LinearLayout.HORIZONTAL);
         mMobileBottomBar.setElevation(dp(4));
         addTab(R.drawable.mobile_ic_home, "Home", v -> selectHome());
-        addTab(R.drawable.mobile_ic_play, "Discover", v -> showDiscoveryPage());
-        addTab(R.drawable.mobile_ic_play, "Shorts", v -> selectNamedSection("shorts", v));
         addTab(R.drawable.mobile_ic_library, "Subscriptions",
                 v -> selectNamedSection("subscription", v));
+        addTab(R.drawable.soky_bell, "Notifications", v -> selectNamedSection("notification", v));
         addTab(R.drawable.mobile_ic_user, "You", v -> showYouPage());
 
         FrameLayout.LayoutParams header = new FrameLayout.LayoutParams(

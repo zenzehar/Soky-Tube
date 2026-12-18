@@ -15,7 +15,7 @@ public final class MobileAppearance {
 
     public static int mode(Context context) {
         return context.getSharedPreferences("mobile_appearance", Context.MODE_PRIVATE)
-                .getInt("mode", LIGHT);
+                .getInt("mode", AMOLED);
     }
 
     public static void choose(Context context, int mode) {
@@ -32,7 +32,7 @@ public final class MobileAppearance {
     }
 
     public static int background(Context c) { return !dark(c) ? 0xFFFAFBFC : mode(c) == AMOLED ? Color.BLACK : 0xFF12191D; }
-    public static int surface(Context c) { return dark(c) ? 0xFF202A30 : 0xFFE8EFF0; }
+    public static int surface(Context c) { return dark(c) ? 0xFF1C1D20 : 0xFFE8EFF0; }
     public static int ink(Context c) { return dark(c) ? 0xFFF3F7F7 : 0xFF172629; }
     public static int muted(Context c) { return dark(c) ? 0xFFB8C8CA : 0xFF526567; }
     public static int accent(Context c) { return dark(c) ? 0xFF64D4C5 : 0xFF087B73; }
