@@ -110,8 +110,12 @@ public abstract class MultipleRowsFragment extends RowsSupportFragment implement
                     .ChannelPresenter.instance(requireContext()).getChannel());
         }
         mMobileFeed.setBottomInsetDp(16);
-        mMobileFeed.setOnRefresh(() ->
-                BrowsePresenter.instance(requireContext()).refreshMobile(false));
+        mMobileFeed.setOnRefresh(() -> {
+            BrowsePresenter presenter = BrowsePresenter.instance(requireContext());
+            if (this instanceof VideoRowsFragment && presenter.isHomeSection() && mMobileFeed != null)
+                mMobileFeed.beginHomeRefresh();
+            presenter.refreshMobile(false);
+        });
         mMobileFeed.setOnVideoVisible(video -> {
             if (video == null || mVideoGroupAdapters == null || mMainPresenter == null) return;
             for (VideoGroupObjectAdapter group : mVideoGroupAdapters.values()) {

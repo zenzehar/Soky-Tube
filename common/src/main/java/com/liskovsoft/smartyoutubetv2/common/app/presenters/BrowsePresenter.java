@@ -638,7 +638,12 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
         if (mCurrentSection != null && mCurrentSection.getId() == MediaGroup.TYPE_NEWS) {
             mRowMapping.put(MediaGroup.TYPE_NEWS, getContentService().getNewsObserve());
         }
+        if (isHomeSection()) mRowMapping.put(MediaGroup.TYPE_HOME, getContentService().getHomeObserve());
         refresh(focusOnContent);
+    }
+
+    public Observable<MediaGroup> getMobileNotifications() {
+        return getNotificationsService().getNotificationItemsObserve();
     }
 
     /** Read-only discovery candidate fetches, isolated from the Home and

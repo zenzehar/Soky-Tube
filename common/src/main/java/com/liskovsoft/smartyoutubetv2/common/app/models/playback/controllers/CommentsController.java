@@ -61,24 +61,30 @@ public class CommentsController extends BasePlayerController {
 
     private CommentsReceiver createMobileReceiver(String key, MobileReplyOpener replies) {
         return new AbstractCommentsReceiver(getContext()) {
-            @Override public void onStart() {
-                if (key != null) loadComments(this, key);
+            private Disposable page;
+            private void fetchPage(String token) {
+                if (token == null || token.isEmpty()) return;
+                RxHelper.disposeActions(page);
+                page = getCommentsService().getCommentsObserve(token)
+                        .subscribeOn(io.reactivex.schedulers.Schedulers.io())
+                        .timeout(15, java.util.concurrent.TimeUnit.SECONDS)
+                        .subscribe(this::addCommentGroup, error -> addCommentGroup(null));
             }
+            @Override public void onStart() { fetchPage(key); }
             @Override public void onLoadMore(CommentGroup group) {
-                if (group != null && group.getNextCommentsKey() != null)
-                    loadComments(this, group.getNextCommentsKey());
+                if (group != null) fetchPage(group.getNextCommentsKey());
             }
             @Override public void onCommentClicked(CommentItem item) {
                 if (item == null || item.isEmpty() || item.getNestedCommentsKey() == null) return;
-                CommentsReceiver replyReceiver = createMobileReceiver(item.getNestedCommentsKey(), replies);
-                if (replies != null) replies.show(replyReceiver, "Replies");
+                CommentsReceiver thread = createMobileReceiver(item.getNestedCommentsKey(),replies);
+                if (replies != null) replies.show(thread,"Replies");
             }
             @Override public void onCommentLongClicked(CommentItem item) {
-                if (item != null && !item.isEmpty()) toggleLike(this, item);
+                if (item != null && !item.isEmpty()) toggleLike(this,item);
             }
             @Override public void onFinish(Backup backup) {
+                RxHelper.disposeActions(page);
                 super.onFinish(backup);
-                disposeActions();
             }
         };
     }

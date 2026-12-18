@@ -80,6 +80,7 @@ public final class Video {
     public int groupPosition = -1; // group position in multi-grid fragments
     public String clickTrackingParams;
     public boolean isSynced;
+    public transient boolean mobileLiked, mobileDisliked, mobileMetadataReady, mobileCommentsAvailable;
     public final long timestamp = System.currentTimeMillis();
     public int sectionId = -1;
     public String channelGroupId;
@@ -765,6 +766,11 @@ public final class Video {
         shuffleMediaItem = metadata.getShuffleVideo();
         playlistInfo = metadata.getPlaylistInfo();
         isSubscribed = metadata.isSubscribed();
+        mobileLiked = metadata.getLikeStatus() == MediaItemMetadata.LIKE_STATUS_LIKE;
+        mobileDisliked = metadata.getLikeStatus() == MediaItemMetadata.LIKE_STATUS_DISLIKE;
+        mobileCommentsAvailable = metadata.getCommentsKey() != null &&
+                !metadata.getCommentsKey().isEmpty() && metadata.getLiveChatKey() == null;
+        mobileMetadataReady = true;
         likeCount = metadata.getLikeCount();
         dislikeCount = metadata.getDislikeCount();
         subscriberCount = metadata.getSubscriberCount();

@@ -62,6 +62,15 @@ public final class MobileVideoFeed {
     private final boolean showChips;
     private String filter = "All";
     private boolean refreshQueued;
+    private final MobileHomeRotation homeRotation = new MobileHomeRotation();
+    private boolean resetHome;
+
+    public void beginHomeRefresh() {
+        ArrayList<String> ids = new ArrayList<>();
+        for (FeedItem item : adapter.displayed) if (item.video.videoId != null) ids.add(item.video.videoId);
+        homeRotation.begin(ids);
+        resetHome = true;
+    }
     private java.util.Map<String,String> reasons;
     private Runnable rerank;
     public void setDiscoveryFeedback(java.util.Map<String,String> reasons, Runnable rerank) {
@@ -300,7 +309,10 @@ public final class MobileVideoFeed {
         rebuildChips();
         applyFilter();
         // Keep the user's scroll position during background pagination.
-        if (previousTopId != null) {
+        if (resetHome && !adapter.displayed.isEmpty()) {
+            resetHome = false;
+            manager.scrollToPositionWithOffset(0,0);
+        } else if (previousTopId != null) {
             for (int i = 0; i < adapter.displayed.size(); i++) {
                 if (TextUtils.equals(previousTopId, adapter.displayed.get(i).video.videoId)) {
                     manager.scrollToPositionWithOffset(i, previousTopOffset);
@@ -348,12 +360,16 @@ public final class MobileVideoFeed {
 
     private void applyFilter() {
         adapter.displayed.clear();
+        Set<String> seenHome = new LinkedHashSet<>();
         for (FeedItem item : allVideos) {
             if (!item.video.isChapter && !TextUtils.equals(item.video.videoId, excludedVideoId) &&
                     (filter.equals("All") || filter.equals(item.category))) {
-                adapter.displayed.add(item);
+                if (!homeRotation.active() || seenHome.add(item.video.videoId))
+                    adapter.displayed.add(item);
             }
         }
+        if (homeRotation.active()) java.util.Collections.sort(adapter.displayed,
+                (a,b) -> homeRotation.compare(a.video.videoId,b.video.videoId));
         adapter.notifyDataSetChanged();
     }
 
@@ -493,6 +509,11 @@ public final class MobileVideoFeed {
                                 });
                     }
                     if (rerank != null) {
+                        if (!video.incognito) menu.getMenu().add("More like this").setOnMenuItemClickListener(item -> {
+                            MobileProfile.change(context,"inspiration",video,true);
+                            rerank.run();
+                            return true;
+                        });
                         menu.getMenu().add("Not interested").setOnMenuItemClickListener(item -> {
                             MobileProfile.hide(context,"hidden", video.videoId);
                             rerank.run();
@@ -505,6 +526,10 @@ public final class MobileVideoFeed {
                                 return true;
                             });
                     }
+                    menu.getMenu().add("Share").setOnMenuItemClickListener(item -> {
+                        MobileShare.show(context,video.videoId,-1);
+                        return true;
+                    });
                     menu.getMenu().add("Copy video link").setOnMenuItemClickListener(item -> {
                         ClipboardManager clipboard = (ClipboardManager)
                                 context.getSystemService(Context.CLIPBOARD_SERVICE);

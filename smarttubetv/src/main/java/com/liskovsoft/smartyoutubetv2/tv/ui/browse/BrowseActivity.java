@@ -1,6 +1,7 @@
 package com.liskovsoft.smartyoutubetv2.tv.ui.browse;
 
 import android.content.res.Configuration;
+import com.liskovsoft.mediaserviceinterfaces.data.MediaGroup;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
@@ -40,6 +41,7 @@ public class BrowseActivity extends LeanbackActivity {
     private TextView mMobileTitle;
     private MobileYouPage mMobileYou;
     private MobileDiscoveryFeed mMobileDiscovery;
+    private MobileNotifications inbox;
     private TextView mYouTabInitial;
     private ImageView mYouTabPicture;
     private MediaServiceManager.AccountChangeListener mAccountListener;
@@ -90,7 +92,7 @@ public class BrowseActivity extends LeanbackActivity {
         return fragment instanceof BrowseFragment ? (BrowseFragment) fragment : null;
     }
     private void showSections(View anchor) {
-        if (mMobileDiscovery != null && mMobileDiscovery.isShown()) {
+        if ((inbox != null && inbox.visible()) || (mMobileDiscovery != null && mMobileDiscovery.isShown())) {
             hideDiscoveryPage();
             if (mMobileBottomBar != null && mMobileBottomBar.getChildCount() > 0)
                 highlightMobileTab(mMobileBottomBar.getChildAt(0));
@@ -139,14 +141,9 @@ public class BrowseActivity extends LeanbackActivity {
                 ViewGroupHeight(), 1f));
         mMobileTitle.setOnClickListener(v -> selectHome());
 
-        ImageButton explore = icon(R.drawable.mobile_ic_more, "Discover and Shorts");
+        ImageButton explore = icon(R.drawable.mobile_ic_play, "Shorts");
         mMobileToolbar.addView(explore, new LinearLayout.LayoutParams(dp(48), dp(48)));
-        explore.setOnClickListener(v -> {
-            android.widget.PopupMenu menu = new android.widget.PopupMenu(this, v);
-            menu.getMenu().add("Discover").setOnMenuItemClickListener(i -> { showDiscoveryPage(); return true; });
-            menu.getMenu().add("Shorts").setOnMenuItemClickListener(i -> selectNamedSection("shorts", v));
-            menu.show();
-        });
+        explore.setOnClickListener(v -> openMobileSection(MediaGroup.TYPE_SHORTS));
         ImageButton searchButton = icon(R.drawable.mobile_ic_search, "Search");
         mMobileToolbar.addView(searchButton, new LinearLayout.LayoutParams(dp(48), dp(48)));
         searchButton.setOnClickListener(v -> onSearchRequested());
@@ -157,9 +154,10 @@ public class BrowseActivity extends LeanbackActivity {
         mMobileBottomBar.setOrientation(LinearLayout.HORIZONTAL);
         mMobileBottomBar.setElevation(dp(4));
         addTab(R.drawable.mobile_ic_home, "Home", v -> selectHome());
+        addTab(R.drawable.soky_compass, "Discover", v -> showDiscoveryPage());
         addTab(R.drawable.mobile_ic_library, "Subscriptions",
-                v -> selectNamedSection("subscription", v));
-        addTab(R.drawable.soky_bell, "Notifications", v -> selectNamedSection("notification", v));
+                v -> openMobileSection(MediaGroup.TYPE_SUBSCRIPTIONS));
+        addTab(R.drawable.soky_bell, "Notifications", v -> showNotifications());
         addTab(R.drawable.mobile_ic_user, "You", v -> showYouPage());
 
         FrameLayout.LayoutParams header = new FrameLayout.LayoutParams(
@@ -194,6 +192,8 @@ public class BrowseActivity extends LeanbackActivity {
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.MATCH_PARENT, Gravity.TOP);
         content.addView(mMobileDiscovery.getView(), discoverParams);
+        inbox = new MobileNotifications(this);
+        content.addView(inbox.root, new FrameLayout.LayoutParams(-1,-1));
         mMobileToolbar.bringToFront();
         mMobileBottomBar.bringToFront();
         applyWindowSizing();
@@ -201,6 +201,7 @@ public class BrowseActivity extends LeanbackActivity {
         mAccountListener = account -> runOnUiThread(() -> {
             updateYouTabAvatar();
             if (mMobileDiscovery != null) mMobileDiscovery.onAccountChanged();
+            if (inbox != null && inbox.visible()) inbox.show();
         });
         MediaServiceManager.instance().addAccountListener(mAccountListener);
         updateYouTabAvatar();
@@ -250,7 +251,8 @@ public class BrowseActivity extends LeanbackActivity {
         TextView label = new TextView(this);
         label.setText(title);
         label.setTextColor(MobileAppearance.ink(this));
-        label.setTextSize(11);
+        label.setTextSize(10);
+        label.setSingleLine(true);
         label.setGravity(Gravity.CENTER);
         column.addView(label);
         column.setOnClickListener(v -> {
@@ -300,7 +302,7 @@ public class BrowseActivity extends LeanbackActivity {
 
     @Override
     public void onBackPressed() {
-        if (mMobileDiscovery != null && mMobileDiscovery.isShown()) {
+        if ((inbox != null && inbox.visible()) || (mMobileDiscovery != null && mMobileDiscovery.isShown())) {
             selectHome();
             if (mMobileBottomBar != null && mMobileBottomBar.getChildCount() > 0)
                 highlightMobileTab(mMobileBottomBar.getChildAt(0));
@@ -317,7 +319,26 @@ public class BrowseActivity extends LeanbackActivity {
         super.onBackPressed();
     }
 
+    private void showNotifications() {
+        hideYouPage();
+        hideDiscoveryPage();
+        mMobileMain.setVisibility(View.GONE);
+        mMobileTitle.setText("Notifications");
+        inbox.show();
+    }
+
+    private void openMobileSection(int id) {
+        hideDiscoveryPage();
+        hideYouPage();
+        BrowsePresenter.instance(this).selectSection(id);
+    }
+
     private void showDiscoveryPage() {
+        if (inbox != null) inbox.hide();
+        if (mMobileDiscovery != null && mMobileDiscovery.isShown()) {
+            mMobileDiscovery.refreshMix();
+            return;
+        }
         if (mMobileDiscovery == null) return;
         hideYouPage();
         if (mMobileMain != null) mMobileMain.setVisibility(View.GONE);
@@ -329,6 +350,7 @@ public class BrowseActivity extends LeanbackActivity {
     private void hideDiscoveryPage() {
         boolean wasShown = mMobileDiscovery != null && mMobileDiscovery.isShown();
         if (mMobileDiscovery != null) mMobileDiscovery.hide();
+        if (inbox != null && inbox.visible()) { inbox.hide(); wasShown = true; }
         if (wasShown && mMobileMain != null)
             mMobileMain.setVisibility(View.VISIBLE);
         if (mMobileTitle != null) mMobileTitle.setText("Soky Tube");
@@ -353,7 +375,7 @@ public class BrowseActivity extends LeanbackActivity {
         hideDiscoveryPage();
         hideYouPage();
         BrowseFragment fragment = browseFragment();
-        if (fragment != null) fragment.selectSection(0, true);
+        if (fragment != null) BrowsePresenter.instance(this).selectSection(MediaGroup.TYPE_HOME);
     }
     private boolean selectNamedSection(String label, View source) {
         hideDiscoveryPage();
@@ -380,6 +402,12 @@ public class BrowseActivity extends LeanbackActivity {
         fragmentParams.topMargin = header;
         fragmentParams.bottomMargin = footer;
         mMobileMain.setLayoutParams(fragmentParams);
+        if (inbox != null) {
+            FrameLayout.LayoutParams params = new FrameLayout.LayoutParams(-1,-1);
+            params.topMargin = header;
+            params.bottomMargin = footer;
+            inbox.root.setLayoutParams(params);
+        }
         if (mMobileDiscovery != null) {
             FrameLayout.LayoutParams discover = (FrameLayout.LayoutParams)
                     mMobileDiscovery.getView().getLayoutParams();
@@ -410,6 +438,7 @@ public class BrowseActivity extends LeanbackActivity {
     }
 
     @Override protected void onDestroy() {
+        if (inbox != null) inbox.hide();
         if (mMobileDiscovery != null) {
             mMobileDiscovery.destroy();
             mMobileDiscovery = null;

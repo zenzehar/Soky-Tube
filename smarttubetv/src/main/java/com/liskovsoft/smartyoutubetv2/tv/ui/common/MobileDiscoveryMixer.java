@@ -57,11 +57,13 @@ public final class MobileDiscoveryMixer {
         ArrayList<Item<T>> pool = new ArrayList<>(unique.values());
 
         Map<String, Integer> interests = new HashMap<>();
+        Set<String> watchedIds = new HashSet<>();
         Set<String> watchedChannels = new HashSet<>();
         if (watchHistory != null) {
             for (int i = Math.max(0, watchHistory.size() - 45); i < watchHistory.size(); i++) {
                 Item<T> watched = watchHistory.get(i);
                 if (watched == null) continue;
+                watchedIds.add(watched.id);
                 if (!watched.channel.isEmpty()) watchedChannels.add(watched.channel);
                 for (String word : tokenize(watched.title)) {
                     Integer count = interests.get(word);
@@ -69,6 +71,7 @@ public final class MobileDiscoveryMixer {
                 }
             }
         }
+
 
         Random random = new Random(seed);
         Set<String> used = new HashSet<>();
@@ -80,9 +83,12 @@ public final class MobileDiscoveryMixer {
             int preferred = slot == 4 || slot == 11 || slot == 17 ? EXPLORE :
                     slot % 4 == 2 ? SUBSCRIPTIONS : FOR_YOU;
             Item<T> best = choose(pool, used, prior, byChannel, interests,
-                    watchedChannels, preferred, random, true);
-            if (best == null) best = choose(pool, used, prior, byChannel, interests,
-                    watchedChannels, preferred, random, false);
+                    watchedChannels, watchedIds, preferred, random, true);
+            if (best == null || prior.contains(best.id)) {
+                Item<T> alternative = choose(pool, used, prior, byChannel, interests,
+                        watchedChannels, watchedIds, preferred, random, false);
+                if (best == null || (alternative != null && !prior.contains(alternative.id))) best = alternative;
+            }
             if (best == null) break;
             if (best.reason == null && watchedChannels.contains(best.channel))
                 best.reason = "Channel you’ve watched";
@@ -103,14 +109,15 @@ public final class MobileDiscoveryMixer {
     private static <T> Item<T> choose(List<Item<T>> pool, Set<String> used,
             Set<String> prior, Map<String, Integer> byChannel,
             Map<String, Integer> interests, Set<String> watchedChannels,
-            int preferred, Random random, boolean onlyPreferred) {
+            Set<String> watchedIds, int preferred, Random random, boolean onlyPreferred) {
         double top = Double.NEGATIVE_INFINITY;
         Item<T> selection = null;
         for (Item<T> candidate : pool) {
             if (used.contains(candidate.id)) continue;
             if (onlyPreferred && candidate.source != preferred) continue;
             double score = random.nextDouble() * 1.1 + candidate.affinity;
-            if (prior.contains(candidate.id)) score -= 12.0;
+            if (watchedIds.contains(candidate.id)) score -= 9;
+            if (prior.contains(candidate.id)) score -= 1000.0;
             if (candidate.subscribed) score += 1.6;
             if (watchedChannels.contains(candidate.channel)) score += 2.2;
             if (!candidate.channel.isEmpty() && byChannel.containsKey(candidate.channel))

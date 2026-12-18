@@ -254,7 +254,9 @@ final class MobileCarAudioEngine {
                     customSeek(MobilePlaybackService.ACTION_SEEK_BACK_10,
                             "Back 10 seconds", R.drawable.mobile_ic_back_10, false),
                     customSeek(MobilePlaybackService.ACTION_SEEK_FORWARD_10,
-                            "Forward 10 seconds", R.drawable.mobile_ic_forward_10, true));
+                            "Forward 10 seconds", R.drawable.mobile_ic_forward_10, true),
+                    customSeek(MobileCarSeekPolicy.RECAP,"Replay last minute",R.drawable.soky_recap,false),
+                    customSeek(MobileCarSeekPolicy.RESTART,"Start over",R.drawable.soky_restart,false));
             // prepare(source) resets position in this ExoPlayer version.
             // Apply the saved seek afterwards, while it resolves the timeline.
             // Live streams resume at their default live position.
@@ -273,14 +275,15 @@ final class MobileCarAudioEngine {
             String actionName, String title, int icon, boolean forward) {
         return new MediaSessionConnector.CustomActionProvider() {
             @Override public PlaybackStateCompat.CustomAction getCustomAction(Player exo) {
-                if (exo == null || !exo.isCurrentWindowSeekable()) return null;
+                if (exo == null || !exo.isCurrentWindowSeekable() ||
+                        (MobileCarSeekPolicy.extra(actionName) && exo.isCurrentWindowDynamic())) return null;
                 return new PlaybackStateCompat.CustomAction.Builder(
                         actionName, title, icon).build();
             }
             @Override public void onCustomAction(Player exo, ControlDispatcher dispatcher,
                     String action, Bundle extras) {
                 if (!actionName.equals(action) || exo == null) return;
-                long target = MobileCarSeekPolicy.targetMs(
+                long target = MobileCarSeekPolicy.forAction(actionName,
                         exo.getCurrentPosition(), exo.getDuration(),
                         exo.isCurrentWindowSeekable(), forward);
                 if (target >= 0) dispatcher.dispatchSeekTo(
@@ -294,7 +297,9 @@ final class MobileCarAudioEngine {
                 .putString(MediaMetadataCompat.METADATA_KEY_MEDIA_ID, state.videoId)
                 .putString(MediaMetadataCompat.METADATA_KEY_TITLE,
                         state.title.isEmpty() ? "Resume last video" : state.title)
-                .putString(MediaMetadataCompat.METADATA_KEY_ARTIST, state.artist);
+                .putString(MediaMetadataCompat.METADATA_KEY_ARTIST, state.artist)
+                .putString(MediaMetadataCompat.METADATA_KEY_DISPLAY_TITLE,state.title)
+                .putString(MediaMetadataCompat.METADATA_KEY_DISPLAY_SUBTITLE,state.artist);
         if (durationMs > 0) data.putLong(MediaMetadataCompat.METADATA_KEY_DURATION, durationMs);
         return data.build();
     }

@@ -40,6 +40,8 @@ final class MobileCommentsSheet {
     private boolean fetching = true;
     private boolean closed;
     private int loadedCount;
+    private String videoId;
+    private final java.util.Set<String> rendered = new java.util.HashSet<>();
     private final java.util.List<CommentItem> loadedItems = new java.util.ArrayList<>();
     private boolean repliesFirst;
     private TextView countLabel;
@@ -50,6 +52,7 @@ final class MobileCommentsSheet {
 
     private MobileCommentsSheet(PlaybackActivity activity, CommentsReceiver receiver, String title) {
         this.activity = activity;
+        videoId = activity.mobileVideoId();
         this.receiver = receiver;
         dialog = new Dialog(activity);
 
@@ -120,6 +123,14 @@ final class MobileCommentsSheet {
             }
         });
 
+        if (!"Replies".equals(title)) {
+            TextView write = label("Write a comment…",16,MobileAppearance.ink(activity),false);
+            write.setGravity(Gravity.CENTER_VERTICAL);
+            write.setPadding(dp(16),0,dp(16),0);
+            write.setBackground(MobileAppearance.ripple(activity,MobileAppearance.surface(activity),24));
+            write.setOnClickListener(v -> compose(null));
+            sheet.addView(write,new LinearLayout.LayoutParams(-1,dp(48)));
+        }
         dialog.setContentView(sheet);
         dialog.setOnDismissListener(d -> {
             closed = true;
@@ -248,6 +259,7 @@ final class MobileCommentsSheet {
         List<CommentItem> items = data.getComments();
         for (CommentItem item : items) {
             if (item == null || item.isEmpty()) continue;
+            if (item.getId() != null && !rendered.add(item.getId())) continue;
             loadedItems.add(item);
             if (!repliesFirst) appendComment(item);
             loadedCount++;
@@ -260,11 +272,60 @@ final class MobileCommentsSheet {
             comments.addView(status);
         } else if (data.getNextCommentsKey() != null) {
             if (status.getParent() != null) ((ViewGroup) status.getParent()).removeView(status);
-            status.setText("Scroll down for more");
+            status.setText("Load more");
+            status.setVisibility(View.VISIBLE);
+            status.setOnClickListener(v -> {
+                if (!fetching && group != null && group.getNextCommentsKey() != null) {
+                    fetching = true;
+                    status.setText("Loading…");
+                    receiver.onLoadMore(group);
+                }
+            });
             comments.addView(status);
         } else {
             status.setVisibility(View.GONE);
         }
+    }
+
+    private void openThread(CommentItem item) {
+        if (videoId == null) return;
+        android.net.Uri.Builder url = android.net.Uri.parse("https://www.youtube.com/watch")
+                .buildUpon().appendQueryParameter("v",videoId);
+        if (item != null && item.getId() != null) url.appendQueryParameter("lc",item.getId());
+        try {
+            android.content.Intent view = new android.content.Intent(android.content.Intent.ACTION_VIEW,url.build());
+            try {
+                activity.startActivity(new android.content.Intent(view).setPackage("com.google.android.youtube"));
+            } catch (android.content.ActivityNotFoundException missing) {
+                view.setSelector(android.content.Intent.makeMainSelectorActivity(
+                        android.content.Intent.ACTION_MAIN, android.content.Intent.CATEGORY_APP_BROWSER));
+                activity.startActivity(view);
+            }
+        } catch (android.content.ActivityNotFoundException | SecurityException e) {
+            android.widget.Toast.makeText(activity,"No YouTube app or browser found",
+                    android.widget.Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void compose(CommentItem item) {
+        android.widget.EditText draft = new android.widget.EditText(activity);
+        draft.setHint(item == null ? "Write a comment…" : "Reply to " + item.getAuthorName());
+        draft.setMinLines(3);
+        draft.setGravity(Gravity.TOP | Gravity.START);
+        draft.setTextDirection(View.TEXT_DIRECTION_FIRST_STRONG);
+        new android.app.AlertDialog.Builder(activity)
+                .setTitle(item == null ? "Comment" : "Reply")
+                .setMessage("Copy your draft, then paste and post it on YouTube.")
+                .setView(draft).setNegativeButton("Cancel",null)
+                .setPositiveButton("Copy and open YouTube",(d,i) -> {
+                    String text = draft.getText().toString().trim();
+                    if (!text.isEmpty()) {
+                        android.content.ClipboardManager clipboard = (android.content.ClipboardManager)
+                                activity.getSystemService(android.content.Context.CLIPBOARD_SERVICE);
+                        clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Comment draft",text));
+                    }
+                    openThread(item);
+                }).show();
     }
 
     private void appendComment(CommentItem item) {
@@ -329,20 +390,31 @@ final class MobileCommentsSheet {
             content.addView(like);
             like.setOnClickListener(v -> receiver.onCommentLongClicked(item));
         }
-        if (item.getNestedCommentsKey() != null) {
+        TextView reply = label("Reply",14,MobileAppearance.ink(activity),true);
+        reply.setGravity(Gravity.CENTER_VERTICAL);
+        reply.setOnClickListener(v -> compose(item));
+        content.addView(reply,new LinearLayout.LayoutParams(-1,dp(42)));
+        if (!android.text.TextUtils.isEmpty(item.getNestedCommentsKey())) {
             String replyCount = item.getReplyCount();
             TextView replies = label(replyCount == null || replyCount.isEmpty()
                     ? "View replies  ›" : "View " + replyCount + " replies  ›",
                     14,MobileAppearance.accent(activity),true);
             replies.setPadding(0,dp(8),0,dp(7));
             content.addView(replies);
+            replies.setMinHeight(dp(48));
             replies.setOnClickListener(v -> receiver.onCommentClicked(item));
+            body.setOnClickListener(v -> receiver.onCommentClicked(item));
         }
         TextView options = label("⋮", 22, MobileAppearance.muted(activity), true);
         options.setGravity(Gravity.CENTER);
         options.setContentDescription("Comment options");
         block.addView(options, new LinearLayout.LayoutParams(dp(44),dp(48)));
-        options.setOnClickListener(v -> receiver.onCommentLongClicked(item));
+        options.setOnClickListener(v -> new android.app.AlertDialog.Builder(activity)
+                .setItems(new String[]{"Open thread on YouTube","Reply","Toggle like"},(d,i) -> {
+                    if (i == 0) openThread(item);
+                    else if (i == 1) compose(item);
+                    else receiver.onCommentLongClicked(item);
+                }).show());
         block.setOnLongClickListener(v -> {
             receiver.onCommentLongClicked(item);
             return true;

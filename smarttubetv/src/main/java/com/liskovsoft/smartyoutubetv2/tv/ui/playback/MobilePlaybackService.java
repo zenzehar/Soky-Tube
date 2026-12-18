@@ -164,6 +164,7 @@ public final class MobilePlaybackService extends MediaBrowserServiceCompat {
                         lastLoggedState == PlaybackStateCompat.STATE_BUFFERING ? "buffering" :
                         lastLoggedState == PlaybackStateCompat.STATE_STOPPED ? "stopped" :
                         lastLoggedState == PlaybackStateCompat.STATE_ERROR ? "error" : "state-" + lastLoggedState;
+                if (carMediaBrowserConnected) notifyChildrenChanged(AUTO_ROOT);
                 recordMobileServiceEvent((fragmentSessionOwner ? "phone-" : "car-") + name);
             }
             if (state != null && (state.getState() == PlaybackStateCompat.STATE_ERROR
@@ -212,7 +213,8 @@ public final class MobilePlaybackService extends MediaBrowserServiceCompat {
             sharedSession.setFlags(MediaSessionCompat.FLAG_HANDLES_MEDIA_BUTTONS |
                     MediaSessionCompat.FLAG_HANDLES_TRANSPORT_CONTROLS);
         }
-        sharedSession.setActive(true);
+        // Querying the browser token or refreshing a notification must
+        // never promote an idle session above the user's music app.
         return sharedSession;
     }
 
@@ -323,7 +325,7 @@ public final class MobilePlaybackService extends MediaBrowserServiceCompat {
                 stopCarAudio();
             }
         }, handler);
-        sharedSession.setActive(true);
+        sharedSession.setActive(false);
         notifyChildrenChanged(AUTO_ROOT);
     }
 
@@ -362,6 +364,7 @@ public final class MobilePlaybackService extends MediaBrowserServiceCompat {
                 startForeground(NOTIFICATION_ID, notification());
                 foreground = true;
             }
+            sharedSession.setActive(true);
             if (carAudioEngine == null)
                 carAudioEngine = new MobileCarAudioEngine(this, sharedSession,
                         this::installCarResumeCallback, this::stopCarAudio);
@@ -459,13 +462,18 @@ public final class MobilePlaybackService extends MediaBrowserServiceCompat {
                     info, MediaBrowserCompat.MediaItem.FLAG_BROWSABLE)));
             return;
         }
+        PlaybackStateCompat state = sharedSession != null ? sharedSession.getController().getPlaybackState() : null;
+        long position = state != null ? state.getPosition() : last == null ? 0 : last.positionMs;
+        String author = metadata != null ? metadata.getString(MediaMetadataCompat.METADATA_KEY_ARTIST) :
+                last != null ? last.artist : "";
+        String status = state != null && state.getState() == PlaybackStateCompat.STATE_PLAYING ?
+                "Now playing" : position > 0 ? "Resume at " + android.text.format.DateUtils.formatElapsedTime(position/1000) :
+                "Play audio";
         android.support.v4.media.MediaDescriptionCompat item =
                 new android.support.v4.media.MediaDescriptionCompat.Builder()
                     .setMediaId(AUTO_NOW)
                     .setTitle(title)
-                    .setSubtitle(metadata != null ?
-                            metadata.getString(MediaMetadataCompat.METADATA_KEY_ARTIST) :
-                            last != null ? last.artist : "")
+                    .setSubtitle(status + (android.text.TextUtils.isEmpty(author) ? "" : " · " + author))
                     .build();
         result.sendResult(Collections.singletonList(new MediaBrowserCompat.MediaItem(item,
                 MediaBrowserCompat.MediaItem.FLAG_PLAYABLE)));
@@ -486,6 +494,13 @@ public final class MobilePlaybackService extends MediaBrowserServiceCompat {
             }
         }
         if (intent != null && Intent.ACTION_MEDIA_BUTTON.equals(intent.getAction())) {
+            AudioManager audio = (AudioManager)getSystemService(AUDIO_SERVICE);
+            if (sharedSession != null && !sharedSession.isActive() &&
+                    audio != null && audio.isMusicActive()) {
+                recordMobileServiceEvent("ignored-idle-key-during-other-media");
+                stopForegroundAndSelf();
+                return START_NOT_STICKY;
+            }
             if (sharedSession != null) MediaButtonReceiver.handleIntent(sharedSession, intent);
             refreshNotification();
             return START_NOT_STICKY;

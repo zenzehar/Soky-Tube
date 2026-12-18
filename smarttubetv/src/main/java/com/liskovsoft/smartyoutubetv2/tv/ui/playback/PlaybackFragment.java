@@ -676,6 +676,11 @@ public class PlaybackFragment extends SeekModePlaybackFragment implements Playba
 
         mExoPlayerController.setPlayer(mPlayer);
         if (MobileUi.isHandheld(getContext())) {
+            // Apply the media focus contract to phone, PiP and car handoff
+            // even if the legacy television preference was turned off.
+            mPlayer.setAudioAttributes(new com.google.android.exoplayer2.audio.AudioAttributes.Builder()
+                    .setUsage(com.google.android.exoplayer2.C.USAGE_MEDIA)
+                    .setContentType(com.google.android.exoplayer2.C.CONTENT_TYPE_MUSIC).build(),true);
             // API 31 auto-PiP must be configured when playback REALLY begins,
             // not only at metadata selection before the decoder is ready.
             mPlayer.addListener(new Player.EventListener() {
@@ -884,7 +889,9 @@ public class PlaybackFragment extends SeekModePlaybackFragment implements Playba
                     mobileCarSeekAction(MobilePlaybackService.ACTION_SEEK_BACK_10,
                             "Back 10 seconds", R.drawable.mobile_ic_back_10, false),
                     mobileCarSeekAction(MobilePlaybackService.ACTION_SEEK_FORWARD_10,
-                            "Forward 10 seconds", R.drawable.mobile_ic_forward_10, true));
+                            "Forward 10 seconds", R.drawable.mobile_ic_forward_10, true),
+                    mobileCarSeekAction(MobileCarSeekPolicy.RECAP,"Replay last minute",R.drawable.soky_recap,false),
+                    mobileCarSeekAction(MobileCarSeekPolicy.RESTART,"Start over",R.drawable.soky_restart,false));
         }
 
         if (mobile) {
@@ -956,6 +963,7 @@ public class PlaybackFragment extends SeekModePlaybackFragment implements Playba
                 if (player == null || mExoPlayerController == null ||
                         !mExoPlayerController.containsMedia() ||
                         !player.isCurrentWindowSeekable() ||
+                        (MobileCarSeekPolicy.extra(actionName) && player.isCurrentWindowDynamic()) ||
                         mExoPlayerController.isSeekBlocked())
                     return null;
                 return new PlaybackStateCompat.CustomAction.Builder(
@@ -967,7 +975,7 @@ public class PlaybackFragment extends SeekModePlaybackFragment implements Playba
                 if (!actionName.equals(action) || player == null ||
                         mExoPlayerController == null ||
                         !mExoPlayerController.containsMedia()) return;
-                long destination = MobileCarSeekPolicy.targetMs(
+                long destination = MobileCarSeekPolicy.forAction(actionName,
                         player.getCurrentPosition(), player.getDuration(),
                         player.isCurrentWindowSeekable() &&
                                 !mExoPlayerController.isSeekBlocked(), forward);

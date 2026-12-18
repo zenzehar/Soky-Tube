@@ -42,6 +42,14 @@ final class MobileWatchPage {
     private final MobileTouchPlayerControls touchControls;
     private boolean isShortVideo;
     private boolean inPip;
+    private TextView subscribe, commentsHint;
+    private LinearLayout commentsCard;
+    private android.widget.ImageButton like, dislike;
+    private boolean busy;
+    private long checkingSince;
+    private int lastState = -1;
+    private final io.reactivex.disposables.CompositeDisposable pending =
+            new io.reactivex.disposables.CompositeDisposable();
 
     MobileWatchPage(PlaybackActivity activity, PlaybackFragment player) {
         this.activity = activity;
@@ -58,6 +66,9 @@ final class MobileWatchPage {
         screen.setClipChildren(false);
         screen.setClipToPadding(false);
         videoFrame.setClipChildren(false);
+        videoFrame.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob) -> {
+            if (l != ol || t != ot || r != or || b != ob) activity.onMobileViewportLayout();
+        });
 
         // A single phone-only control surface delegates to the ORIGINAL
         // playback engine; the oversized TV transport is hidden on mobile.
@@ -122,12 +133,12 @@ final class MobileWatchPage {
         avatar.setOnClickListener(v -> player.mobileAction(R.id.action_channel));
         author.setOnClickListener(v -> player.mobileAction(R.id.action_channel));
 
-        TextView subscribe = pill("Subscribe", MobileAppearance.ink(activity), MobileAppearance.background(activity));
-        LinearLayout.LayoutParams subParams = new LinearLayout.LayoutParams(dp(88),dp(34));
+        subscribe = pill("Subscribe", MobileAppearance.ink(activity), MobileAppearance.background(activity));
+        LinearLayout.LayoutParams subParams = new LinearLayout.LayoutParams(dp(94),dp(34));
         subParams.setMarginStart(dp(7));
         subscribe.setTextSize(13);
         channelRow.addView(subscribe, subParams);
-        subscribe.setOnClickListener(v -> player.mobileAction(R.id.action_subscribe));
+        subscribe.setOnClickListener(v -> accountAction(R.id.action_subscribe));
 
         HorizontalScrollView actionsScroll = new HorizontalScrollView(activity);
         actionsScroll.setHorizontalScrollBarEnabled(false);
@@ -135,9 +146,13 @@ final class MobileWatchPage {
         actions.setGravity(Gravity.CENTER_VERTICAL);
         actions.setPadding(0, 0, dp(8), 0);
         actionsScroll.addView(actions);
-        addPill(actions, "Like", () -> player.mobileAction(R.id.action_thumbs_up));
-        addPill(actions, "Dislike", () -> player.mobileAction(R.id.action_thumbs_down));
-        addPill(actions, "Share", () -> player.mobileAction(R.id.action_share));
+        like = addPill(actions, "Like", () -> accountAction(R.id.action_thumbs_up));
+        dislike = addPill(actions, "Dislike", () -> accountAction(R.id.action_thumbs_down));
+        addPill(actions, "Share", () -> {
+            Video video = player.getVideo();
+            if (video != null) com.liskovsoft.smartyoutubetv2.tv.ui.common.MobileShare.show(
+                    activity,video.videoId,video.isLive ? -1 : player.getPositionMs());
+        });
         addPill(actions, "Save", () -> {
             Video current = player.getVideo();
             if (current == null || current.videoId == null || current.incognito) {
@@ -164,7 +179,7 @@ final class MobileWatchPage {
         actions.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
         channelRow.addView(actionsScroll, new LinearLayout.LayoutParams(0, dp(48),1f));
 
-        LinearLayout commentsCard = new LinearLayout(activity);
+        commentsCard = new LinearLayout(activity);
         commentsCard.setOrientation(LinearLayout.VERTICAL);
         commentsCard.setPadding(dp(12),dp(9),dp(12),dp(9));
         commentsCard.setBackground(rounded(MobileAppearance.surface(activity), 16));
@@ -178,7 +193,7 @@ final class MobileWatchPage {
         commentsHeading.setTextColor(MobileAppearance.ink(activity));
         commentsHeading.setTypeface(Typeface.DEFAULT,Typeface.BOLD);
         commentsCard.addView(commentsHeading);
-        TextView commentsHint = new TextView(activity);
+        commentsHint = new TextView(activity);
         commentsHint.setText("View comments for this video");
         commentsHint.setTextSize(13);
         commentsHint.setTextColor(MobileAppearance.muted(activity));
@@ -188,6 +203,8 @@ final class MobileWatchPage {
         commentsCard.addView(commentsHint);
         commentsCard.setContentDescription("Open video comments");
         commentsCard.setOnClickListener(v -> player.openMobileComments());
+        commentsCard.setEnabled(false);
+        commentsHint.setText("Checking comments…");
 
         // Chapters live in the player settings/seek timeline; the watch content
         // below the video prioritises RELATED VIDEOS rather than sub-sections.
@@ -265,7 +282,7 @@ final class MobileWatchPage {
         view.setContentDescription(label);
         return view;
     }
-    private void addPill(LinearLayout row, String text, Runnable callback) {
+    private android.widget.ImageButton addPill(LinearLayout row, String text, Runnable callback) {
         android.widget.ImageButton pill = new android.widget.ImageButton(activity);
         pill.setContentDescription(text);
         pill.setImageResource("Share".equals(text) ? R.drawable.soky_share :
@@ -277,8 +294,93 @@ final class MobileWatchPage {
         pill.setPadding(dp(9),dp(9),dp(9),dp(9));
         row.addView(pill,new LinearLayout.LayoutParams(dp(44),dp(48)));
         pill.setOnClickListener(v -> callback.run());
+        return pill;
     }
+    private void message(String text) {
+        android.widget.Toast.makeText(activity,text,android.widget.Toast.LENGTH_SHORT).show();
+    }
+
+    void refreshActions() {
+        Video v = player.getVideo();
+        if (v == null || like == null) return;
+        boolean timeout = android.os.SystemClock.elapsedRealtime()-checkingSince > 12000;
+        int state = (v.mobileLiked ? 1 : 0) | (v.mobileDisliked ? 2 : 0) |
+                (v.isSubscribed ? 4 : 0) | (v.mobileMetadataReady ? 8 : 0) |
+                (v.mobileCommentsAvailable ? 16 : 0) | (busy ? 32 : 0) | (timeout ? 64 : 0);
+        if (lastState == state) return;
+        lastState = state;
+        subscribe.setText(v.isSubscribed ? "Subscribed" : "Subscribe");
+        subscribe.setTextSize(v.isSubscribed ? 12 : 13);
+        subscribe.setSelected(v.isSubscribed);
+        like.setSelected(v.mobileLiked);
+        dislike.setSelected(v.mobileDisliked);
+        like.setColorFilter(v.mobileLiked ? MobileAppearance.accent(activity) : MobileAppearance.ink(activity));
+        dislike.setColorFilter(v.mobileDisliked ? MobileAppearance.accent(activity) : MobileAppearance.ink(activity));
+        for (View button : new View[]{subscribe,like,dislike}) {
+            button.setEnabled(!busy);
+            button.setAlpha(busy ? .45f : 1f);
+        }
+        boolean enabled = v.mobileMetadataReady && v.mobileCommentsAvailable;
+        commentsCard.setEnabled(enabled);
+        commentsCard.setAlpha(enabled ? 1f : .72f);
+        commentsHint.setText(enabled ? "Read or write a comment" :
+                v.mobileMetadataReady || timeout ? "Comments unavailable for this video" : "Checking comments…");
+        commentsCard.setContentDescription(commentsHint.getText());
+    }
+
+    private void accountAction(int action) {
+        Video video = player.getVideo();
+        if (busy || video == null) return;
+        com.liskovsoft.mediaserviceinterfaces.ServiceManager manager =
+                com.liskovsoft.youtubeapi.service.YouTubeServiceManager.instance();
+        if (!manager.getSignInService().isSigned()) {
+            new android.app.AlertDialog.Builder(activity).setTitle("Sign in to YouTube")
+                    .setMessage("Link an account to subscribe or rate videos.")
+                    .setPositiveButton("Sign in",(d,i) -> com.liskovsoft.smartyoutubetv2.common.app.presenters
+                            .YTSignInPresenter.instance(activity).start())
+                    .setNegativeButton("Cancel",null).show();
+            return;
+        }
+        if (!video.mobileMetadataReady) { message("Video details are still loading. Try again shortly."); return; }
+        boolean sub = action == R.id.action_subscribe, up = action == R.id.action_thumbs_up;
+        boolean enable = !(sub ? video.isSubscribed : up ? video.mobileLiked : video.mobileDisliked);
+        if (sub && TextUtils.isEmpty(video.channelId)) { message("Channel unavailable"); return; }
+        com.liskovsoft.mediaserviceinterfaces.MediaItemService api = manager.getMediaItemService();
+        com.liskovsoft.mediaserviceinterfaces.data.MediaItem item =
+                video.mediaItem != null ? video.mediaItem : video.toMediaItem();
+        String profile = com.liskovsoft.smartyoutubetv2.tv.ui.common.MobileProfile.key();
+        busy = true;
+        refreshActions();
+        io.reactivex.Observable<Void> request = io.reactivex.Observable.defer(() ->
+                sub ? (enable ? api.subscribeObserve(item) : api.unsubscribeObserve(item)) :
+                up ? (enable ? api.setLikeObserve(item) : api.removeLikeObserve(item)) :
+                        (enable ? api.setDislikeObserve(item) : api.removeDislikeObserve(item)));
+        pending.add(request.subscribeOn(io.reactivex.schedulers.Schedulers.io())
+                .timeout(15,java.util.concurrent.TimeUnit.SECONDS).ignoreElements()
+                .subscribe(() -> activity.runOnUiThread(() -> {
+                    busy = false;
+                    if (player.getVideo() == video && profile.equals(
+                            com.liskovsoft.smartyoutubetv2.tv.ui.common.MobileProfile.key())) {
+                        if (sub) video.isSubscribed = enable;
+                        else {
+                            video.mobileLiked = enable && up;
+                            video.mobileDisliked = enable && !up;
+                        }
+                        message(sub ? (enable ? "Subscribed" : "Unsubscribed") :
+                                enable ? (up ? "Liked" : "Disliked") : "Rating removed");
+                    }
+                    refreshActions();
+                }), error -> activity.runOnUiThread(() -> {
+                    busy = false;
+                    refreshActions();
+                    message("Could not confirm the change. Check your connection and account.");
+                })));
+    }
+
     void onVideoChanged(Video video) {
+        checkingSince = android.os.SystemClock.elapsedRealtime();
+        lastState = -1;
+        refreshActions();
         if (video == null) return;
         title.setText(video.getTitleFull() != null ? video.getTitleFull() : video.getTitle());
         CharSequence second = video.getSecondTitleFull();
@@ -417,6 +519,6 @@ final class MobileWatchPage {
     // All player-control lifecycle operations belong to the native fragment.
     void resume() { touchControls.resume(); }
     void stop() { touchControls.pause(); }
-    void release() { touchControls.release(); }
+    void release() { pending.dispose(); touchControls.release(); }
     void setControlsShown(boolean visible) { touchControls.setVisible(visible); }
 }

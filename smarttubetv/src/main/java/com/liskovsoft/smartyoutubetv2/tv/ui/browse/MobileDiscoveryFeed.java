@@ -106,6 +106,10 @@ final class MobileDiscoveryFeed {
         }
     }
 
+    void refreshMix() {
+        if (!inFlight && visible) fetch(true);
+    }
+
     void hide() {
         visible = false;
         root.setVisibility(View.GONE);
@@ -155,13 +159,13 @@ final class MobileDiscoveryFeed {
         pendingSubscriptions = Collections.emptyList();
         pendingExplore = Collections.emptyList();
         previousTop = new HashSet<>();
-        if (manualSwipe) {
-            for (int i = 0; i < Math.min(18, displayed.size()); i++)
+        if (manualSwipe && !displayed.isEmpty()) {
+            for (int i = 0; i < Math.min(18, Math.max(1,displayed.size()/2)); i++)
                 previousTop.add(displayed.get(i).videoId);
             seed = (seed * 6364136223846793005L) ^ System.nanoTime();
         }
         BrowsePresenter presenter = BrowsePresenter.instance(activity);
-        hint.setText("Tune interests   ›     Pull down for a fresh mix");
+        hint.setText("Finding a fresh mix…");
         try {
             Disposable recommended = presenter.getMobileDiscoveryRecommendations()
                     .take(1).map(MobileDiscoveryFeed::flatten)
@@ -280,6 +284,15 @@ final class MobileDiscoveryFeed {
     private List<MobileDiscoveryMixer.Item<Video>> entries(List<Video> videos, int source) {
         ArrayList<MobileDiscoveryMixer.Item<Video>> output = new ArrayList<>();
         android.content.SharedPreferences prefs = MobileProfile.prefs(activity);
+        Set<String> favorites = new HashSet<>(), topics = new HashSet<>();
+        for (String list : new String[]{"saved","inspiration"}) {
+            int limit = 0;
+            for (Video liked : MobileProfile.videos(activity,list)) {
+                if (liked.channelId != null) favorites.add(liked.channelId);
+                topics.addAll(MobileDiscoveryMixer.tokenize(liked.getTitle()));
+                if (++limit >= 20) break;
+            }
+        }
         Set<String> hidden = prefs.getStringSet("hidden", Collections.emptySet());
         Set<String> blocked = prefs.getStringSet("blocked", Collections.emptySet());
         Set<String> explicit = MobileDiscoveryMixer.tokenize(prefs.getString("interests",""));
@@ -294,13 +307,24 @@ final class MobileDiscoveryFeed {
                 if (explicit.contains(word)) { row.affinity = 6; row.reason = "Your interest · " + word; break; }
                 if (searches.contains(word)) { row.affinity = 2.5; row.reason = "Recent search · " + word; }
             }
+            if (favorites.contains(video.channelId)) {
+                row.affinity += 3;
+                if (row.reason == null) row.reason = "Channel you liked or saved";
+            }
+            int matches = 0;
+            for (String term : MobileDiscoveryMixer.tokenize(row.title)) {
+                if (topics.contains(term) && ++matches <= 3) {
+                    row.affinity += 1.25;
+                    if (row.reason == null) row.reason = "Similar to your picks · " + term;
+                }
+            }
             if (video.percentWatched >= 90) row.affinity -= 8;
             output.add(row);
         }
         return output;
     }
 
-    private static List<Video> fromGroup(MediaGroup group) {
+    static List<Video> fromGroup(MediaGroup group) {
         ArrayList<Video> result = new ArrayList<>();
         if (group == null || group.getMediaItems() == null) return result;
         for (MediaItem media : group.getMediaItems()) {

@@ -262,7 +262,11 @@ final class MobileTouchPlayerControls {
                     videoContainer.setPivotX(pivotX);
                     videoContainer.setPivotY(pivotY);
                     float[] goal = bottomRightPipDestination();
-                    targetScale = goal[2];
+                    // Keep the source larger than the system PiP target. Android
+                    // performs the final shrink and can otherwise substitute its icon.
+                    targetScale = Math.max(.80f,goal[2]);
+                    goal[0] -= (targetScale - goal[2]) * videoContainer.getWidth() / 2f;
+                    goal[1] -= (targetScale - goal[2]) * videoContainer.getHeight() / 2f;
                     // Original destination assumes a centre pivot; correct for
                     // the finger pivot so the finished mini window still lands
                     // at the bottom-right of the ENTIRE phone display.
@@ -315,8 +319,10 @@ final class MobileTouchPlayerControls {
                         float[] move = MobilePipDragMath.follow(
                                 dragY, dragX, targetDx, targetDy, targetScale,
                                 activity.getResources().getDisplayMetrics().density);
-                        videoContainer.setTranslationX(move[0]);
-                        videoContainer.setTranslationY(move[1]);
+                        float inset = 1f - move[2];
+                        videoContainer.setTranslationX(Math.max(-pivotX * inset, Math.min(
+                                (videoContainer.getWidth() - pivotX) * inset, move[0])));
+                        videoContainer.setTranslationY(Math.max(0f,move[1]));
                         videoContainer.setScaleX(move[2]);
                         videoContainer.setScaleY(move[2]);
                         return true;
@@ -350,6 +356,7 @@ final class MobileTouchPlayerControls {
                     draggingToPip = false;
                     if (captured) {
                         if (complete) {
+                            setVisible(false);
                             activity.enterMobilePip(true);
                         } else {
                             resetPipTransform();
@@ -370,7 +377,7 @@ final class MobileTouchPlayerControls {
         FrameLayout.LayoutParams topParams = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(56), Gravity.TOP);
         root.addView(top, topParams);
-        addButton(top, R.drawable.soky_down, "Minimise to phone home screen", () -> activity.enterMobilePip(false), 48);
+        addButton(top, R.drawable.soky_down, "Minimise over Soky Tube", () -> activity.enterMobilePip(true), 48);
         View filler = new View(activity);
         top.addView(filler, new LinearLayout.LayoutParams(0, 1, 1f));
         addButton(top, R.drawable.soky_cc, "Captions", this::showCaptions, 48);
@@ -707,6 +714,50 @@ final class MobileTouchPlayerControls {
                 ? Math.max(0, item.getTrack().format.bitrate) : 0;
     }
 
+    private static boolean originalTrack(FormatItem track) {
+        return MobileAudioTrackPolicy.original(track.getLanguage(),
+                track.getTrack() != null && track.getTrack().format != null ?
+                        track.getTrack().format.label : null, track.getFormatId());
+    }
+
+    private MobileLanguageOrder languageOrder(List<FormatItem> tracks) {
+        String source = null;
+        for (FormatItem track : tracks) {
+            if (originalTrack(track)) { source = track.getLanguage(); break; }
+        }
+        String history = privateLanguageSession ? "" :
+                MobileProfile.prefs(activity).getString("language_samples", "");
+        return new MobileLanguageOrder(source, history);
+    }
+
+    private boolean privateLanguageSession = true;
+    private long languagePosition, languagePlayed;
+
+    private void sampleLanguages(long position, boolean playing) {
+        if (privateLanguageSession) return;
+        long delta = position - languagePosition;
+        languagePosition = position;
+        if (!playing || delta <= 0 || delta >= 2500) return;
+        languagePlayed += delta;
+        if (languagePlayed < 10000) return;
+        // Count the initial view, then one observation per minute of playback.
+        languagePlayed = -50000;
+        if (!MobileProfile.key().equals(profileKey)) return;
+        android.content.SharedPreferences prefs = MobileProfile.prefs(activity);
+        if (!prefs.getBoolean("history_enabled",true)) return;
+        String audio = null, cc = null;
+        for (FormatItem track : mobileAudioFormats())
+            if (track.isSelected()) { audio = track.getLanguage(); break; }
+        List<FormatItem> captions = player.getSubtitleFormats();
+        if (captions != null) for (FormatItem track : captions)
+            if (track != null && !track.isDefault() && track.isSelected()) {
+                cc = track.getLanguage(); break;
+            }
+        String old = prefs.getString("language_samples","");
+        String next = MobileLanguageOrder.observe(old,audio,cc);
+        if (!old.equals(next)) prefs.edit().putString("language_samples",next).apply();
+    }
+
     private void showAudioLanguage() {
         List<FormatItem> tracks = mobileAudioFormats();
         if (tracks.isEmpty()) {
@@ -724,7 +775,13 @@ final class MobileTouchPlayerControls {
         }
         ArrayList<String> labels = new ArrayList<>();
         ArrayList<Runnable> actions = new ArrayList<>();
-        for (FormatItem track : groups.values()) {
+        MobileLanguageOrder order = languageOrder(tracks);
+        ArrayList<FormatItem> ranked = new ArrayList<>(groups.values());
+        Collections.sort(ranked, (a,b) -> {
+            int role = Boolean.compare(originalTrack(b),originalTrack(a));
+            return role != 0 ? role : order.compare(a.getLanguage(),b.getLanguage());
+        });
+        for (FormatItem track : ranked) {
             String label = MobileAudioTrackPolicy.displayLanguage(
                     track.getLanguage(), audioLabel(track), track.getFormatId());
             boolean selected = false;
@@ -809,12 +866,14 @@ final class MobileTouchPlayerControls {
     private void showAdvancedOptions() {
         long timer = MobileSleepTimer.remainingMs();
         showSheet("More settings", null,
-                new String[]{"Loop video", "Sleep timer    ·    " + (timer > 0 ? format(timer) : "Off") + "   ›",
+                new String[]{"Back button    ·    " + (activity.backToPip() ? "Minimise to PiP" : "Close video"),
+                        "Loop video", "Sleep timer    ·    " + (timer > 0 ? format(timer) : "Off") + "   ›",
                         "Audio track   ›", "Screen zoom    ·    " + zoomPercent + "%   ›",
                         "Audio quality   ›", "Chapters   ›", "Background audio",
                         "Minimise to system PiP", "SponsorBlock settings   ›",
                         "Video information", "Copy playback diagnostics"},
-                new Runnable[]{() -> runAction(R.id.action_repeat), this::showSleepTimer, this::showAudioLanguage, this::showZoom,
+                new Runnable[]{() -> { activity.toggleBackToPip(); showAdvancedOptions(); },
+                        () -> runAction(R.id.action_repeat), this::showSleepTimer, this::showAudioLanguage, this::showZoom,
                         this::showAudioQuality, this::showChapters, activity::startMobileBackgroundAudio,
                         () -> activity.enterMobilePip(false),
                         () -> com.liskovsoft.smartyoutubetv2.common.app.presenters.settings
@@ -972,15 +1031,24 @@ final class MobileTouchPlayerControls {
     private void showCaptions() {
         ArrayList<String> labels = new ArrayList<>();
         ArrayList<Runnable> actions = new ArrayList<>();
-        labels.add("Off");
-        actions.add(() -> player.setFormat(FormatItem.SUBTITLE_NONE));
+        MobileLanguageOrder order = languageOrder(mobileAudioFormats());
+        ArrayList<FormatItem> ranked = new ArrayList<>();
         List<FormatItem> tracks = player.getSubtitleFormats();
-        if (tracks != null) for (FormatItem track : tracks) {
-            if (track == null || track.isDefault() || track.getLanguage() == null) continue;
+        if (tracks != null) for (FormatItem track : tracks)
+            if (track != null && !track.isDefault() && !TextUtils.isEmpty(track.getLanguage()))
+                ranked.add(track);
+        Collections.sort(ranked,(a,b) -> order.compare(a.getLanguage(),b.getLanguage()));
+        boolean enabled = false;
+        for (FormatItem track : ranked) {
             String language = track.getLanguage();
-            labels.add(!TextUtils.isEmpty(language) ? language : "Captions");
+            String name = MobileLanguageOrder.display(language);
+            if (order.isSource(language)) name += " · Original language";
+            if (track.isSelected()) { name += "   ✓"; enabled = true; }
+            labels.add(name);
             actions.add(() -> player.setFormat(track));
         }
+        labels.add(enabled ? "Off" : "Off   ✓");
+        actions.add(() -> player.setFormat(FormatItem.SUBTITLE_NONE));
         showSheet("Captions", null,
                 labels.toArray(new String[0]), actions.toArray(new Runnable[0]));
     }
@@ -1170,6 +1238,8 @@ final class MobileTouchPlayerControls {
     }
 
     void onVideoChanged(Video video) {
+        privateLanguageSession = video == null || video.incognito;
+        languagePosition = languagePlayed = 0L;
         profileVideo = video;
         profileKey = MobileProfile.key();
         watchedMs = previousSample = 0L;
@@ -1198,6 +1268,7 @@ final class MobileTouchPlayerControls {
     void refresh() {
         if (released) return;
         MobileSleepTimer.check();
+        activity.refreshMobileActions();
         preferOriginalAudioOnce();
         boolean playing = player.getPlayWhenReady();
         if (lastMediaPlaying == null || lastMediaPlaying != playing) {
@@ -1216,6 +1287,7 @@ final class MobileTouchPlayerControls {
             lastCheckpoint = now;
             player.checkpointMobilePosition();
         }
+        sampleLanguages(position,playing && player.isPlaying());
         if (profileVideo != null && !profileVideo.incognito) {
             long delta = position - previousSample;
             if (playing && delta > 0 && delta < 2500) watchedMs += delta;

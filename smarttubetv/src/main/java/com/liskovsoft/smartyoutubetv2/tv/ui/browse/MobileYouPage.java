@@ -486,7 +486,7 @@ final class MobileYouPage {
                 .setNeutralButton("Clear…", (d,w) -> new android.app.AlertDialog.Builder(activity)
                         .setTitle("Clear this profile’s local searches and viewing history?")
                         .setPositiveButton("Clear", (a,b) -> {
-                            prefs.edit().remove("queries").remove("history").apply();
+                            prefs.edit().remove("queries").remove("history").remove("language_samples").apply();
                             refresh();
                         }).setNegativeButton("Cancel", null).show())
                 .setNegativeButton("Cancel", null).show();
@@ -514,6 +514,10 @@ final class MobileYouPage {
         java.util.List<Account> accounts = new java.util.ArrayList<>();
         java.util.List<Account> linked = YouTubeServiceManager.instance().getSignInService().getAccounts();
         if (linked != null) accounts.addAll(linked);
+        if (accounts.isEmpty()) {
+            YTSignInPresenter.instance(activity).start();
+            return;
+        }
         java.util.ArrayList<String> names = new java.util.ArrayList<>();
         names.add("Local profile  ·  This phone");
         int selected = 0;

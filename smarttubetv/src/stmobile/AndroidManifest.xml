@@ -3,6 +3,12 @@
     xmlns:tools="http://schemas.android.com/tools">
     <!-- Mobile preview only: clean installs must not silently restore old
          preferences from Android Backup, which obscures crash diagnosis. -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.SEND" />
+            <data android:mimeType="text/plain" />
+        </intent>
+    </queries>
     <application android:allowBackup="false"
         tools:replace="android:allowBackup">
         <!-- Handheld player follows Android's recommended single-task PiP model

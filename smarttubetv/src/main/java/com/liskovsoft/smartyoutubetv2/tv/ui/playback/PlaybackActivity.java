@@ -470,6 +470,7 @@ public class PlaybackActivity extends LeanbackActivity {
     }
 
     public void enterMobilePip(boolean browse) {
+        if (mMobilePipTransition || isInPipMode()) return;
         if (mMobileWatch != null && mPlaybackFragment != null) mPlaybackFragment.checkpointMobilePosition();
         if (!MobileUi.isHandheld(this) || mPlaybackFragment == null ||
                 Build.VERSION.SDK_INT < 26 || !getPackageManager()
@@ -477,7 +478,6 @@ public class PlaybackActivity extends LeanbackActivity {
             pipUnavailable();
             return;
         }
-        if (isInPipMode()) return;
         mMobileAudioOnly = false;
         MobilePlaybackService.setExplicitAudioOnly(false);
         mMobilePipTransition = true;
@@ -535,15 +535,28 @@ public class PlaybackActivity extends LeanbackActivity {
     private Rect mobilePipSourceRect(View viewport) {
         if (viewport == null || viewport.getWidth() <= 0 || viewport.getHeight() <= 0)
             return null;
-        // getGlobalVisibleRect can clip the transformed video to the original
-        // 16:9 parent. Supply the ACTUAL scaled rectangle in screen space as
-        // the native PiP animation's source.
-        int[] location = new int[2];
-        viewport.getLocationOnScreen(location);
-        int width = Math.max(1, Math.round(viewport.getWidth() * viewport.getScaleX()));
-        int height = Math.max(1, Math.round(viewport.getHeight() * viewport.getScaleY()));
-        return new Rect(location[0], location[1],
-                location[0] + width, location[1] + height);
+        // A stale or out-of-window hint can cause the system to cover
+        // the video with the launcher icon. Use the rendered video crop.
+        Rect source = new Rect();
+        if (!viewport.getGlobalVisibleRect(source) || source.isEmpty()) return null;
+        Rect crop = new Rect();
+        int[] bounds = MobilePipCrop.fit(source.width(), source.height(), isMobileShorts());
+        crop.set(source.left + bounds[0], source.top + bounds[1],
+                source.left + bounds[2], source.top + bounds[3]);
+        return crop.isEmpty() ? null : crop;
+    }
+
+    void onMobileViewportLayout() {
+        if (!mMobilePipTransition && !isInPipMode() && !isFinishing()) updateMobilePipParams();
+    }
+
+    String mobileVideoId() {
+        return mPlaybackFragment != null && mPlaybackFragment.getVideo() != null ?
+                mPlaybackFragment.getVideo().videoId : null;
+    }
+
+    void refreshMobileActions() {
+        if (mMobileWatch != null) mMobileWatch.refreshActions();
     }
 
     private boolean isMobileShorts() {
@@ -552,7 +565,7 @@ public class PlaybackActivity extends LeanbackActivity {
     }
 
     private void updateMobilePipParams() {
-        if (!MobileUi.isHandheld(this) || Build.VERSION.SDK_INT < 26) return;
+        if (!MobileUi.isHandheld(this) || Build.VERSION.SDK_INT < 26 || isInPipMode()) return;
         PictureInPictureParams.Builder params = new PictureInPictureParams.Builder()
                 .setAspectRatio(new Rational(isMobileShorts() ? 9 : 16,
                         isMobileShorts() ? 16 : 9));
@@ -679,8 +692,37 @@ public class PlaybackActivity extends LeanbackActivity {
             getTheme().applyStyle(R.style.SokyMobileSafeAreaOverlay, true);
     }
 
+    boolean backToPip() {
+        return getSharedPreferences("mobile_navigation",MODE_PRIVATE).getBoolean("back_pip",true);
+    }
+
+    void toggleBackToPip() {
+        getSharedPreferences("mobile_navigation",MODE_PRIVATE).edit()
+                .putBoolean("back_pip",!backToPip()).apply();
+    }
+
+    private boolean mobileBack() {
+        return mMobileWatch != null && mPlaybackFragment != null && !isInPipMode()
+                && !isFinishing() && !AppDialogPresenter.instance(this).isDialogShown();
+    }
+
+    @Override public void onBackPressed() {
+        if (!mobileBack()) { super.onBackPressed(); return; }
+        if (backToPip() && Build.VERSION.SDK_INT >= 26 && getPackageManager()
+                .hasSystemFeature(android.content.pm.PackageManager.FEATURE_PICTURE_IN_PICTURE)) {
+            enterMobilePip(true);
+        } else {
+            mPlaybackFragment.checkpointMobilePosition();
+            finish();
+        }
+    }
+
     @Override
     public boolean dispatchKeyEvent(KeyEvent event) {
+        if (event.getKeyCode() == KeyEvent.KEYCODE_BACK && mobileBack()) {
+            if (event.getAction() == KeyEvent.ACTION_UP && !event.isCanceled()) onBackPressed();
+            return true;
+        }
         if (mPlaybackFragment != null) {
             mPlaybackFragment.onDispatchKeyEvent(event);
         }
