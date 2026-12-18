@@ -159,6 +159,16 @@ public class PlaybackFragment extends SeekModePlaybackFragment implements Playba
     // and the Activity lifecycle unable to recognize the retained session.
     private Video mMobileCurrentVideo;
 
+    void checkpointMobilePosition() {
+        if (mPlaybackPresenter == null || !hasMobilePreparedMedia()) return;
+        Video item = getVideo();
+        if (item == null || !MobileDockPolicy.mayCheckpoint(item.isLive,item.incognito,
+                getPositionMs(),getDurationMs())) return;
+        com.liskovsoft.smartyoutubetv2.common.app.models.playback.controllers.VideoStateController state =
+                mPlaybackPresenter.getController(com.liskovsoft.smartyoutubetv2.common.app.models.playback.controllers.VideoStateController.class);
+        if (state != null) state.checkpointMobilePosition(item.videoId);
+    }
+
     boolean hasMobilePreparedMedia() {
         return mExoPlayerController != null &&
                 mExoPlayerController.containsMedia();

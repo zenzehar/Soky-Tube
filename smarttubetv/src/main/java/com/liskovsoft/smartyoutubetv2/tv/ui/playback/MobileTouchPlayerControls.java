@@ -83,6 +83,17 @@ final class MobileTouchPlayerControls {
     private boolean draggingToPip;
     private final MobilePlayerGesturePolicy seeks = new MobilePlayerGesturePolicy();
     private boolean controlsLocked;
+    private boolean docked;
+    private long lastCheckpoint;
+    void setDocked(boolean active) {
+        docked = active;
+        finishHold();
+        seeks.reset();
+        hideGestureStatus.run();
+        root.setContentDescription(active ? "Expand video" : null);
+        root.setOnClickListener(active ? v -> activity.expandMobileDock() : null);
+        setVisible(!active);
+    }
     private boolean fullscreenMode;
     private boolean multiTouch;
     private boolean holdActive;
@@ -238,6 +249,10 @@ final class MobileTouchPlayerControls {
             }
             @Override public boolean onTouch(View view, MotionEvent event) {
                 int action = event.getActionMasked();
+                if (docked) {
+                    if (action == MotionEvent.ACTION_UP) view.performClick();
+                    return true;
+                }
                 if (controlsLocked) return true;
                 if (action == MotionEvent.ACTION_DOWN) {
                     multiTouch = false;
@@ -349,18 +364,9 @@ final class MobileTouchPlayerControls {
                     draggingToPip = false;
                     if (captured) {
                         if (complete) {
-                            videoContainer.animate().translationX(targetDx)
-                                    .translationY(targetDy)
-                                    .scaleX(targetScale).scaleY(targetScale)
-                                    .setDuration(MobilePipDragMath.settleDurationMs(
-                                            speedY, density))
-                                    .withEndAction(() -> {
-                                        activity.enterMobilePip(true);
-                                        root.postDelayed(() -> {
-                                            if (!activity.isInPipMode())
-                                                resetPipTransform();
-                                        }, 850);
-                                    }).start();
+                            // Commit before releasing the touch. Never wait for an animation
+                            // callback to start another Activity or enter Android system PiP.
+                            activity.minimiseMobileInApp();
                         } else {
                             resetPipTransform();
                         }
@@ -1190,6 +1196,8 @@ final class MobileTouchPlayerControls {
         preferOriginalAudioOnce();
         boolean playing = player.getPlayWhenReady();
         if (lastMediaPlaying == null || lastMediaPlaying != playing) {
+            if (docked) activity.updateMobileDock();
+            if (!playing && Boolean.TRUE.equals(lastMediaPlaying)) player.checkpointMobilePosition();
             lastMediaPlaying = playing;
             MobilePlaybackService.refresh();
         }
@@ -1198,6 +1206,12 @@ final class MobileTouchPlayerControls {
         if (tracking) return;
         long duration = Math.max(0L, player.getDurationMs());
         long position = Math.max(0L, player.getPositionMs());
+        long now = android.os.SystemClock.elapsedRealtime();
+        if (playing && !holdActive && now - lastCheckpoint >= 8000L &&
+                position > 0 && duration > 0 && player.isPlaying()) {
+            lastCheckpoint = now;
+            player.checkpointMobilePosition();
+        }
         if (profileVideo != null && !profileVideo.incognito) {
             long delta = position - previousSample;
             if (playing && delta > 0 && delta < 2500) watchedMs += delta;
@@ -1282,7 +1296,7 @@ final class MobileTouchPlayerControls {
     }
 
     void setVisible(boolean visible) {
-        visible = visible && !controlsLocked;
+        visible = visible && !controlsLocked && !docked;
         this.visible = visible;
         top.setVisibility(visible ? View.VISIBLE : View.GONE);
         center.setVisibility(visible ? View.VISIBLE : View.GONE);

@@ -32,7 +32,9 @@ import com.liskovsoft.smartyoutubetv2.tv.ui.common.MobileVideoFeed;
 final class MobileWatchPage {
     private final PlaybackActivity activity;
     private final PlaybackFragment player;
-    private final LinearLayout screen;
+    private final FrameLayout screen;
+    private MobileDock dock;
+    private boolean docked;
     private final FrameLayout videoFrame;
     private final FrameLayout below;
     private final TextView title, metadata, author;
@@ -333,7 +335,36 @@ final class MobileWatchPage {
     void onSuggestions(ObjectAdapter rows) {
         feed.scheduleRows(rows);
     }
+    boolean isDocked() { return docked; }
+
+    void minimiseInApp() {
+        if (docked || inPip || activity.isFinishing()) return;
+        player.checkpointMobilePosition();
+        if (dock == null) dock = new MobileDock(activity, player, screen, videoFrame, this::expandDock);
+        docked = true;
+        touchControls.setDocked(true);
+        below.setVisibility(View.GONE);
+        dock.show();
+        dock.layout(screen.getWidth(), screen.getHeight(), true);
+    }
+
+    void updateDock() { if (docked) dock.update(); }
+
+    void expandDock() {
+        if (!docked) return;
+        docked = false;
+        dock.hide();
+        touchControls.clearTransitionTransformImmediately();
+        touchControls.setDocked(false);
+        applyLayout();
+    }
+
     void setPipMode(boolean pip) {
+        if (pip && docked) {
+            docked = false;
+            dock.hide();
+            touchControls.setDocked(false);
+        }
         inPip = pip;
         touchControls.setVisible(false);
         if (pip) touchControls.finishPipHandoff();
@@ -352,7 +383,7 @@ final class MobileWatchPage {
     }
 
     void onPlayerWindowFocusRestored() {
-        if (inPip) return;
+        if (inPip || docked) return;
         touchControls.clearTransitionTransformImmediately();
         videoFrame.postInvalidateOnAnimation();
     }
@@ -361,10 +392,9 @@ final class MobileWatchPage {
         if (videoFrame.getParent() == null) return;
         boolean landscape = activity.getResources().getConfiguration().orientation ==
                 Configuration.ORIENTATION_LANDSCAPE;
-        LinearLayout.LayoutParams params = (LinearLayout.LayoutParams) videoFrame.getLayoutParams();
+        FrameLayout.LayoutParams params = (FrameLayout.LayoutParams) videoFrame.getLayoutParams();
         if (inPip) {
-            params.height = 0;
-            params.weight = 1f;
+            params.height = ViewGroup.LayoutParams.MATCH_PARENT;
             below.setVisibility(View.GONE);
             videoFrame.setLayoutParams(params);
             return;
@@ -375,8 +405,7 @@ final class MobileWatchPage {
         // orphan an otherwise valid GPU video layer until window refocus.
         activity.updateMobilePlayerWindowMode(landscape);
         if (landscape) {
-            params.height = 0;
-            params.weight = 1f;
+            params.height = ViewGroup.LayoutParams.MATCH_PARENT;
             below.setVisibility(View.GONE);
         } else {
             // The phone window retains its real status/cutout safe area in
@@ -391,12 +420,17 @@ final class MobileWatchPage {
                     activity.getResources().getDisplayMetrics().density);
             params.height = Math.round(MobileUi.mobileVideoHeightDp(
                     width / density, availableHeight / density, isShortVideo) * density);
-            params.weight = 0;
-            below.setVisibility(View.VISIBLE);
+            FrameLayout.LayoutParams body = (FrameLayout.LayoutParams) below.getLayoutParams();
+            body.topMargin = params.height;
+            below.setLayoutParams(body);
+            below.setVisibility(docked ? View.GONE : View.VISIBLE);
             // No legacy TV-style fullscreen flags are reapplied in portrait.
         }
         videoFrame.setLayoutParams(params);
         touchControls.setFullscreenState(landscape);
+        if (docked) videoFrame.post(() -> {
+            if (docked) dock.layout(screen.getWidth(),screen.getHeight(),false);
+        });
     }
 
     /** One predictable fullscreen/restore action, irrespective of rotation sensor. */
@@ -412,6 +446,6 @@ final class MobileWatchPage {
     // All player-control lifecycle operations belong to the native fragment.
     void resume() { touchControls.resume(); }
     void stop() { touchControls.pause(); }
-    void release() { touchControls.release(); }
+    void release() { if (dock != null) dock.release(); touchControls.release(); }
     void setControlsShown(boolean visible) { touchControls.setVisible(visible); }
 }

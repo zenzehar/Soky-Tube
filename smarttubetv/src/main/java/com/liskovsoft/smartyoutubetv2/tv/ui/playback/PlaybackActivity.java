@@ -56,8 +56,6 @@ public class PlaybackActivity extends LeanbackActivity {
     // Android 12+ Home auto-PiP can dispatch onStop before PiP=true arrives.
     private boolean mMobileAutoPipHandoffPending;
     private boolean mMobilePipSessionActive;
-    private boolean mOpenBrowseAfterPip;
-    private boolean mBrowseLaunchedForPip;
     private boolean mMobileScreenOff;
     // Latch playback intent across OEMs that deliver Activity.onStop before SCREEN_OFF.
     private boolean mMobileScreenLockRetention;
@@ -83,7 +81,6 @@ public class PlaybackActivity extends LeanbackActivity {
                 if (mPlaybackFragment != null && mPlaybackFragment.getPlayWhenReady())
                     mMobileScreenLockRetention = true;
                 mMobileWakeRepairAttempts = 0;
-                mOpenBrowseAfterPip = false;
                 if (mPlaybackFragment != null &&
                         (mPlaybackFragment.getPlayWhenReady() ||
                          MobileCarPlaybackPolicy.keepPausedSession(
@@ -185,6 +182,26 @@ public class PlaybackActivity extends LeanbackActivity {
     }
 
     /** Explicit touch control independent of the accelerometer setting. */
+    void minimiseMobileInApp() {
+        if (mMobileWatch != null && !isInPipMode()) mMobileWatch.minimiseInApp();
+    }
+
+    void expandMobileDock() {
+        if (mMobileWatch != null) mMobileWatch.expandDock();
+    }
+
+    void updateMobileDock() {
+        if (mMobileWatch != null) mMobileWatch.updateDock();
+    }
+
+    @Override public void onBackPressed() {
+        if (mMobileWatch != null && mMobileWatch.isDocked()) {
+            expandMobileDock();
+            return;
+        }
+        super.onBackPressed();
+    }
+
     void toggleMobileFullscreen() {
         if (MobileUi.isHandheld(this) && mMobileWatch != null && !isInPipMode())
             mMobileWatch.toggleFullscreen();
@@ -441,7 +458,6 @@ public class PlaybackActivity extends LeanbackActivity {
         MobilePlaybackService.setExplicitAudioOnly(true);
         mMobilePipTransition = false;
         mMobilePipSessionActive = false;
-        mOpenBrowseAfterPip = false;
         mPlaybackFragment.keepMobilePlaybackInBackground(true);
         MobilePlaybackService.start(this);
         // The foreground session owns media notification / steering buttons.
@@ -463,6 +479,8 @@ public class PlaybackActivity extends LeanbackActivity {
     }
 
     public void enterMobilePip(boolean browse) {
+        if (browse) { minimiseMobileInApp(); return; }
+        if (mMobileWatch != null && mPlaybackFragment != null) mPlaybackFragment.checkpointMobilePosition();
         if (!MobileUi.isHandheld(this) || mPlaybackFragment == null ||
                 Build.VERSION.SDK_INT < 26 || !getPackageManager()
                 .hasSystemFeature(android.content.pm.PackageManager.FEATURE_PICTURE_IN_PICTURE))
@@ -472,9 +490,7 @@ public class PlaybackActivity extends LeanbackActivity {
         MobilePlaybackService.setExplicitAudioOnly(false);
         mMobilePipTransition = true;
         MobilePlaybackService.setFloatingPlaybackExpected(true);
-        homeAfterExplicitPip = !browse;
-        mOpenBrowseAfterPip = browse;
-        mBrowseLaunchedForPip = false;
+        homeAfterExplicitPip = true;
         mPlaybackFragment.keepMobilePlaybackInBackground(true);
         MobilePlaybackService.start(this);
         try {
@@ -490,15 +506,11 @@ public class PlaybackActivity extends LeanbackActivity {
             if (entered) {
                 mMobilePipSessionActive = true;
                 // Do not assume Android completes the transition in 180 ms.
-                // The lifecycle callback will open Browse when PiP is visible.
                 // This fallback handles OEMs that delay/omit that callback.
                 if (!browse) getWindow().getDecorView().postDelayed(this::finishExplicitMinimise, 650);
-                if (browse) getWindow().getDecorView().postDelayed(
-                        this::launchBrowseOncePipIsVisible, 650);
             } else {
                 mMobilePipTransition = false;
                 MobilePlaybackService.setFloatingPlaybackExpected(false);
-                mOpenBrowseAfterPip = false;
                 homeAfterExplicitPip = false;
                 mPlaybackFragment.keepMobilePlaybackInBackground(false);
                 MobilePlaybackService.stop(this);
@@ -507,25 +519,10 @@ public class PlaybackActivity extends LeanbackActivity {
             Log.e(TAG, "Mobile PiP unavailable: " + e.getMessage());
             mMobilePipTransition = false;
             MobilePlaybackService.setFloatingPlaybackExpected(false);
-            mOpenBrowseAfterPip = false;
             homeAfterExplicitPip = false;
             mPlaybackFragment.keepMobilePlaybackInBackground(false);
             MobilePlaybackService.stop(this);
         }
-    }
-
-    private void launchBrowseOncePipIsVisible() {
-        if (!mOpenBrowseAfterPip || mBrowseLaunchedForPip ||
-                isFinishing() || !isInPipMode()) return;
-        mBrowseLaunchedForPip = true;
-        mOpenBrowseAfterPip = false;
-        // Bring the EXISTING browsing task to the front without replacing the
-        // one video decoder playing in PiP. Browse remains fully interactive.
-        Intent intent = new Intent(this,
-                com.liskovsoft.smartyoutubetv2.tv.ui.browse.BrowseActivity.class)
-                .addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT |
-                        Intent.FLAG_ACTIVITY_SINGLE_TOP);
-        startActivity(intent);
     }
 
     private void stopClosedMobilePip() {
@@ -535,7 +532,6 @@ public class PlaybackActivity extends LeanbackActivity {
         mMobilePipSessionActive = false;
         mMobilePipTransition = false;
         mMobileAutoPipHandoffPending = false;
-        mOpenBrowseAfterPip = false;
         mPlaybackFragment.setPlayWhenReady(false);
         mPlaybackFragment.keepMobilePlaybackInBackground(false);
         // The original TV background block otherwise prevents engine release.
@@ -693,6 +689,10 @@ public class PlaybackActivity extends LeanbackActivity {
 
     @Override
     public boolean dispatchKeyEvent(KeyEvent event) {
+        if (event.getKeyCode() == KeyEvent.KEYCODE_BACK && mMobileWatch != null && mMobileWatch.isDocked()) {
+            if (event.getAction() == KeyEvent.ACTION_UP && !event.isCanceled()) expandMobileDock();
+            return true;
+        }
         if (mPlaybackFragment != null) {
             mPlaybackFragment.onDispatchKeyEvent(event);
         }
@@ -871,6 +871,7 @@ public class PlaybackActivity extends LeanbackActivity {
 
     @Override
     protected void onPause() {
+        if (mMobileWatch != null && mPlaybackFragment != null) mPlaybackFragment.checkpointMobilePosition();
         mMobileInForeground = false;
         if (MobileUi.isHandheld(this) && mPlaybackFragment != null &&
                 mPlaybackFragment.hasMobilePreparedMedia()) {
@@ -975,9 +976,6 @@ public class PlaybackActivity extends LeanbackActivity {
                     mPlaybackFragment.keepMobilePlaybackInBackground(true);
                     MobilePlaybackService.start(this);
                 }
-                // The platform reports PiP only once it is actually active:
-                // reopen Home here, not on a fixed 180 ms assumption.
-                getWindow().getDecorView().post(this::launchBrowseOncePipIsVisible);
                 getWindow().getDecorView().post(this::finishExplicitMinimise);
             } else {
                 homeAfterExplicitPip = false;

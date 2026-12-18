@@ -212,6 +212,7 @@ public class VideoStateController extends BasePlayerController {
         if (getPlayer().getPositionMs() > 1_000) {
             saveState();
         }
+        if (isMobilePlayback() && getStateService() != null) getStateService().persistNow();
     }
 
     @Override
@@ -529,6 +530,28 @@ public class VideoStateController extends BasePlayerController {
     //    getStateService().persistState();
     //}
 
+    /** Persist a valid phone position locally, without a network history update.
+     * A stale callback must not write the old position under the next video's id. */
+    public void checkpointMobilePosition(String expectedId) {
+        if (mIncognito || expectedId == null || getPlayer() == null || !getPlayer().containsMedia()
+                || getStateService() == null || isMutedEmbed()) return;
+        Video item = getVideo();
+        if (item == null || item.isLive || item.incognito || !expectedId.equals(item.videoId)) return;
+        long position = getPlayer().getPositionMs();
+        long duration = getPlayer().getDurationMs();
+        if (duration <= 0 || position <= 0 || position > duration) return;
+        State previous = getStateService().getByVideoId(expectedId);
+        float speed = getPlayer().getSpeed();
+        if (speed <= 0) speed = previous != null ? previous.speed : 1f;
+        State state = new State(item, position, duration, speed);
+        getStateService().save(state);
+        getStateService().persistNow();
+    }
+
+    private boolean isMobilePlayback() {
+        return getContext() != null && "com.sokytube.mobile".equals(getContext().getPackageName());
+    }
+
     private void savePosition() {
         Video video = getVideo();
 
@@ -542,6 +565,10 @@ public class VideoStateController extends BasePlayerController {
         // 3) Watching live stream in real time
         long durationMs = getPlayer().getDurationMs();
         long positionMs = getPlayer().getPositionMs();
+        // The player can report zero or TIME_UNSET while buffering, retrying or
+        // detaching. Never interpret this as completion or erase a resume point.
+        if (isMobilePlayback() && !video.isLive && (durationMs <= 0 || positionMs < 0 ||
+                positionMs > durationMs || (positionMs == 0 && !getPlayer().isPlaying()))) return;
         long remainsMs = durationMs - positionMs;
         boolean isPositionActual = remainsMs > 1_000;
         boolean isLiveBroken = video.isLive && durationMs <= 30_000; // live without a history
@@ -606,6 +633,8 @@ public class VideoStateController extends BasePlayerController {
             return;
         }
 
+        if (isMobilePlayback() && !video.isLive &&
+                (getPlayer().getDurationMs() <= 0 || getPlayer().getPositionMs() <= 0)) return;
         MediaServiceManager.instance().updateHistory(video, Math.max(getPlayer().getPositionMs(), 3_000)); // 0 == fully watched
     }
 
