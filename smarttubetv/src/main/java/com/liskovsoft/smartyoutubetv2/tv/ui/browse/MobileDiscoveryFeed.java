@@ -1,5 +1,6 @@
 package com.liskovsoft.smartyoutubetv2.tv.ui.browse;
 
+import com.liskovsoft.smartyoutubetv2.tv.ui.common.MobileProfile;
 import android.graphics.Color;
 import android.view.View;
 import android.view.ViewGroup;
@@ -53,6 +54,8 @@ final class MobileDiscoveryFeed {
     private int requestId;
     private long seed = System.nanoTime();
     private int remaining;
+    private List<Video> onlineHistory = Collections.emptyList();
+    private final java.util.Map<String,String> reasons = new java.util.HashMap<>();
     private List<Video> pendingRecommended;
     private List<Video> pendingSubscriptions;
     private List<Video> pendingExplore;
@@ -64,7 +67,7 @@ final class MobileDiscoveryFeed {
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(MobileAppearance.background(activity));
         hint = new TextView(activity);
-        hint.setText("Your interests, subscriptions and more. Pull down from the top for a new mix.");
+        hint.setText("Tune interests   ›     Pull down for a fresh mix");
         hint.setTextColor(MobileAppearance.muted(activity));
         hint.setTextSize(12);
         hint.setPadding(dp(16), dp(10), dp(16), dp(9));
@@ -73,6 +76,10 @@ final class MobileDiscoveryFeed {
 
         feed = new MobileVideoFeed(activity, video ->
                 BrowsePresenter.instance(activity).onVideoItemClicked(video), false);
+        hint.setMinimumHeight(dp(48));
+        hint.setOnClickListener(v -> tune());
+        hint.setTextColor(MobileAppearance.accent(activity));
+        feed.setDiscoveryFeedback(reasons, this::rebuild);
         feed.setBottomInsetDp(12);
         // This is the ONLY refresh event for an already initialized feed.
         feed.setOnRefresh(() -> {
@@ -108,6 +115,8 @@ final class MobileDiscoveryFeed {
         // Never show the previous account's recommendations after switching.
         cancelRequests();
         displayed.clear();
+        onlineHistory = Collections.emptyList();
+        reasons.clear();
         lastRecommended = Collections.emptyList();
         lastSubscriptions = Collections.emptyList();
         lastExplore = Collections.emptyList();
@@ -139,7 +148,9 @@ final class MobileDiscoveryFeed {
         cancelRequests();
         inFlight = true;
         final int current = ++requestId;
-        remaining = 3;
+        boolean linked = !"local".equals(MobileProfile.key());
+        remaining = linked ? 4 : 3;
+        onlineHistory = Collections.emptyList();
         pendingRecommended = Collections.emptyList();
         pendingSubscriptions = Collections.emptyList();
         pendingExplore = Collections.emptyList();
@@ -150,7 +161,7 @@ final class MobileDiscoveryFeed {
             seed = (seed * 6364136223846793005L) ^ System.nanoTime();
         }
         BrowsePresenter presenter = BrowsePresenter.instance(activity);
-        hint.setText("Your interests, subscriptions and more. Pull down from the top for a new mix.");
+        hint.setText("Tune interests   ›     Pull down for a fresh mix");
         try {
             Disposable recommended = presenter.getMobileDiscoveryRecommendations()
                     .take(1).map(MobileDiscoveryFeed::flatten)
@@ -181,6 +192,17 @@ final class MobileDiscoveryFeed {
                     .subscribe(videos -> root.post(() -> receive(current, 2, videos)),
                             error -> root.post(() -> receive(current, 2, Collections.emptyList())));
             requests.add(explore);
+            if (linked) {
+                try {
+                    requests.add(com.liskovsoft.youtubeapi.service.YouTubeServiceManager.instance()
+                            .getContentService().getHistoryObserve().take(1)
+                            .map(MobileDiscoveryFeed::fromGroup).first(Collections.<Video>emptyList())
+                            .timeout(5, TimeUnit.SECONDS).onErrorReturnItem(Collections.emptyList())
+                            .subscribeOn(Schedulers.io())
+                            .subscribe(items -> root.post(() -> receive(current, 3, items)),
+                                    error -> root.post(() -> receive(current, 3, Collections.emptyList()))));
+                } catch (RuntimeException unavailable) { receive(current, 3, Collections.emptyList()); }
+            }
         } catch (RuntimeException e) {
             Log.e(TAG, "Discover provider unavailable: " + e.getMessage());
             cancelRequests();
@@ -196,7 +218,8 @@ final class MobileDiscoveryFeed {
         if (destroyed || current != requestId || !inFlight) return;
         if (source == 0) pendingRecommended = videos;
         else if (source == 1) pendingSubscriptions = videos;
-        else pendingExplore = videos;
+        else if (source == 2) pendingExplore = videos;
+        else onlineHistory = videos;
         if (--remaining != 0) return;
 
         inFlight = false;
@@ -204,42 +227,75 @@ final class MobileDiscoveryFeed {
         if (!pendingRecommended.isEmpty()) lastRecommended = pendingRecommended;
         if (!pendingSubscriptions.isEmpty()) lastSubscriptions = pendingSubscriptions;
         if (!pendingExplore.isEmpty()) lastExplore = pendingExplore;
-        ArrayList<MobileDiscoveryMixer.Item<Video>> history = new ArrayList<>();
-        VideoStateService states = VideoStateService.instance(activity);
-        if (states != null) {
-            for (VideoStateService.State state : new ArrayList<>(states.getStates())) {
-                Video item = state.video;
-                if (item != null && !item.incognito && item.videoId != null)
-                    history.add(new MobileDiscoveryMixer.Item<>(item.videoId,
-                            item.getTitle(), item.channelId,
-                            MobileDiscoveryMixer.FOR_YOU, false, item));
-            }
-        }
-
-        List<MobileDiscoveryMixer.Item<Video>> selected = MobileDiscoveryMixer.mix(
-                entries(lastRecommended, MobileDiscoveryMixer.FOR_YOU),
-                entries(lastSubscriptions, MobileDiscoveryMixer.SUBSCRIPTIONS),
-                entries(lastExplore, MobileDiscoveryMixer.EXPLORE),
-                history, previousTop, seed, 65);
-        if (!selected.isEmpty()) {
-            displayed.clear();
-            for (MobileDiscoveryMixer.Item<Video> item : selected) displayed.add(item.value);
-            feed.setDiscoverVideos(displayed, true);
-        } else if (displayed.isEmpty()) {
-            hint.setText("No recommendations available. Pull down from the top to retry.");
-        }
+        rebuild();
         feed.finishManualRefresh();
         for (Disposable d : requests) if (d != null) d.dispose();
         requests.clear();
     }
 
-    private static List<MobileDiscoveryMixer.Item<Video>> entries(List<Video> videos, int source) {
+    private void rebuild() {
+        ArrayList<MobileDiscoveryMixer.Item<Video>> history = new ArrayList<>();
+        List<Video> watched = new ArrayList<>(MobileProfile.videos(activity,"history"));
+        watched.addAll(onlineHistory);
+        Set<String> seen = new HashSet<>();
+        for (Video item : watched) {
+            if (item == null || item.incognito || item.videoId == null || !seen.add(item.videoId)) continue;
+            history.add(0, new MobileDiscoveryMixer.Item<>(item.videoId, item.getTitle(),
+                    item.channelId, MobileDiscoveryMixer.FOR_YOU, false, item));
+            if (history.size() >= 45) break;
+        }
+        reasons.clear();
+        List<MobileDiscoveryMixer.Item<Video>> selected = MobileDiscoveryMixer.mix(
+                entries(lastRecommended, MobileDiscoveryMixer.FOR_YOU),
+                entries(lastSubscriptions, MobileDiscoveryMixer.SUBSCRIPTIONS),
+                entries(lastExplore, MobileDiscoveryMixer.EXPLORE),
+                history, previousTop, seed, 65);
+        displayed.clear();
+        for (MobileDiscoveryMixer.Item<Video> item : selected) {
+            displayed.add(item.value);
+            reasons.put(item.id, item.reason);
+        }
+        feed.setDiscoverVideos(displayed, true);
+        hint.setText(displayed.isEmpty() ? "No matches · Edit interests or pull to refresh" :
+                "Tune interests   ›     " + history.size() + " recent videos considered");
+    }
+
+    private void tune() {
+        android.content.SharedPreferences prefs = MobileProfile.prefs(activity);
+        android.widget.EditText input = new android.widget.EditText(activity);
+        input.setHint("e.g. Android, gardening, سيارات");
+        input.setText(prefs.getString("interests",""));
+        input.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(180)});
+        new android.app.AlertDialog.Builder(activity).setTitle("Tune Discover")
+                .setMessage("Enter topics to prioritise. Reset clears topics and hidden videos and channels for this profile.")
+                .setView(input).setPositiveButton("Apply", (d,w) -> {
+                    prefs.edit().putString("interests", input.getText().toString()).apply();
+                    rebuild();
+                }).setNeutralButton("Reset", (d,w) -> {
+                    prefs.edit().remove("interests").remove("hidden").remove("blocked").apply();
+                    rebuild();
+                }).setNegativeButton("Cancel", null).show();
+    }
+
+    private List<MobileDiscoveryMixer.Item<Video>> entries    private static List<MobileDiscoveryMixer.Item<Video>> entries(List<Video> videos, int source) {
         ArrayList<MobileDiscoveryMixer.Item<Video>> output = new ArrayList<>();
+        android.content.SharedPreferences prefs = MobileProfile.prefs(activity);
+        Set<String> hidden = prefs.getStringSet("hidden", Collections.emptySet());
+        Set<String> blocked = prefs.getStringSet("blocked", Collections.emptySet());
+        Set<String> explicit = MobileDiscoveryMixer.tokenize(prefs.getString("interests",""));
+        Set<String> searches = MobileDiscoveryMixer.tokenize(prefs.getString("queries",""));
         for (Video video : videos) {
-            if (video != null && video.videoId != null && !video.videoId.isEmpty())
-                output.add(new MobileDiscoveryMixer.Item<>(video.videoId, video.getTitle(),
-                        video.channelId, source, video.isSubscribed ||
-                        source == MobileDiscoveryMixer.SUBSCRIPTIONS, video));
+            if (video == null || video.videoId == null || video.videoId.isEmpty() ||
+                    hidden.contains(video.videoId) || (video.channelId != null && blocked.contains(video.channelId))) continue;
+            MobileDiscoveryMixer.Item<Video> row = new MobileDiscoveryMixer.Item<>(video.videoId,
+                    video.getTitle(), video.channelId, source, video.isSubscribed ||
+                    source == MobileDiscoveryMixer.SUBSCRIPTIONS, video);
+            for (String word : MobileDiscoveryMixer.tokenize(row.title)) {
+                if (explicit.contains(word)) { row.affinity = 6; row.reason = "Your interest · " + word; break; }
+                if (searches.contains(word)) { row.affinity = 2.5; row.reason = "Recent search · " + word; }
+            }
+            if (video.percentWatched >= 90) row.affinity -= 8;
+            output.add(row);
         }
         return output;
     }

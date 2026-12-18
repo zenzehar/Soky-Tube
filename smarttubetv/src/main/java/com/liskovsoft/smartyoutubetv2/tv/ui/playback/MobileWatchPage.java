@@ -135,7 +135,7 @@ final class MobileWatchPage {
         addPill(actions, "Captions", () -> player.mobileAction(R.id.lb_control_closed_captioning));
         addPill(actions, "Comments", player::openMobileComments);
         addPill(actions, "Settings", touchControls::openSettings);
-        addPill(actions, "PiP", () -> activity.enterMobilePip(true));
+        addPill(actions, "PiP", () -> activity.enterMobilePip(false));
         LinearLayout.LayoutParams actionParams = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, dp(52));
         actionParams.topMargin = dp(8);
@@ -190,14 +190,14 @@ final class MobileWatchPage {
         chapterSection.addView(chapterScroll);
 
         TextView nextHeader = new TextView(activity);
-        nextHeader.setText("Up next");
+        nextHeader.setText("Suggested videos");
         nextHeader.setTextColor(MobileAppearance.ink(activity));
         nextHeader.setTextSize(17);
         nextHeader.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         nextHeader.setPadding(0, dp(12), 0, dp(9));
         description.addView(nextHeader);
 
-        feed = new MobileVideoFeed(activity, player::openMobileSuggestion, false);
+        feed = new MobileVideoFeed(activity, player::openMobileSuggestion, true);
         feed.setOnVideoVisible(player::onMobileSuggestionVisible);
         feed.setOnRefresh(player::refreshMobileSuggestions);
         description.addView(feed.getView(), new LinearLayout.LayoutParams(
@@ -249,8 +249,9 @@ final class MobileWatchPage {
     }
     private void addPill(LinearLayout row, String text, Runnable callback) {
         TextView pill = pill(text, MobileAppearance.surface(activity), MobileAppearance.ink(activity));
-        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(dp(92), dp(37));
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(44));
         params.setMarginEnd(dp(8));
+        pill.setPadding(dp(16),0,dp(16),0);
         row.addView(pill, params);
         pill.setOnClickListener(v -> callback.run());
     }
@@ -266,6 +267,7 @@ final class MobileWatchPage {
         if (wasShort != isShortVideo) videoFrame.post(this::applyLayout);
         // Reinitialise storyboard thumbnails and chapter titles for new video.
         touchControls.onVideoChanged(video);
+
         feed.setExcludedVideoId(video.videoId);
         touchControls.setVisible(true);
     }

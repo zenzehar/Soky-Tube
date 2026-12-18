@@ -449,6 +449,19 @@ public class PlaybackActivity extends LeanbackActivity {
         moveTaskToBack(true);
     }
 
+    private boolean homeAfterExplicitPip;
+
+    private void finishExplicitMinimise() {
+        if (!homeAfterExplicitPip || !isInPipMode() || isFinishing()) return;
+        homeAfterExplicitPip = false;
+        try {
+            startActivity(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        } catch (android.content.ActivityNotFoundException | SecurityException ignored) {
+            // Leave system PiP active on launchers that block the Home intent.
+        }
+    }
+
     public void enterMobilePip(boolean browse) {
         if (!MobileUi.isHandheld(this) || mPlaybackFragment == null ||
                 Build.VERSION.SDK_INT < 26 || !getPackageManager()
@@ -459,6 +472,7 @@ public class PlaybackActivity extends LeanbackActivity {
         MobilePlaybackService.setExplicitAudioOnly(false);
         mMobilePipTransition = true;
         MobilePlaybackService.setFloatingPlaybackExpected(true);
+        homeAfterExplicitPip = !browse;
         mOpenBrowseAfterPip = browse;
         mBrowseLaunchedForPip = false;
         mPlaybackFragment.keepMobilePlaybackInBackground(true);
@@ -478,12 +492,14 @@ public class PlaybackActivity extends LeanbackActivity {
                 // Do not assume Android completes the transition in 180 ms.
                 // The lifecycle callback will open Browse when PiP is visible.
                 // This fallback handles OEMs that delay/omit that callback.
+                if (!browse) getWindow().getDecorView().postDelayed(this::finishExplicitMinimise, 650);
                 if (browse) getWindow().getDecorView().postDelayed(
                         this::launchBrowseOncePipIsVisible, 650);
             } else {
                 mMobilePipTransition = false;
                 MobilePlaybackService.setFloatingPlaybackExpected(false);
                 mOpenBrowseAfterPip = false;
+                homeAfterExplicitPip = false;
                 mPlaybackFragment.keepMobilePlaybackInBackground(false);
                 MobilePlaybackService.stop(this);
             }
@@ -492,6 +508,7 @@ public class PlaybackActivity extends LeanbackActivity {
             mMobilePipTransition = false;
             MobilePlaybackService.setFloatingPlaybackExpected(false);
             mOpenBrowseAfterPip = false;
+            homeAfterExplicitPip = false;
             mPlaybackFragment.keepMobilePlaybackInBackground(false);
             MobilePlaybackService.stop(this);
         }
@@ -961,7 +978,9 @@ public class PlaybackActivity extends LeanbackActivity {
                 // The platform reports PiP only once it is actually active:
                 // reopen Home here, not on a fixed 180 ms assumption.
                 getWindow().getDecorView().post(this::launchBrowseOncePipIsVisible);
+                getWindow().getDecorView().post(this::finishExplicitMinimise);
             } else {
+                homeAfterExplicitPip = false;
                 // PiP=false can mean expand or dismissal. Only a resumed,
                 // visible playback screen is an expansion; otherwise the
                 // original player and foreground audio must terminate.
@@ -1008,6 +1027,7 @@ public class PlaybackActivity extends LeanbackActivity {
                 MobilePlaybackService.start(this);
                 if (Build.VERSION.SDK_INT < 31) {
                     enterMobilePip(false);
+                    homeAfterExplicitPip = false;
                 } else {
                     // Home does NOT necessarily deliver PiP=true before onStop.
                     // Prevent the PiP-dismissal path from pausing a still-playing

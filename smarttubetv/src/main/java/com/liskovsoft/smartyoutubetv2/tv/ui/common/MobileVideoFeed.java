@@ -62,6 +62,12 @@ public final class MobileVideoFeed {
     private final boolean showChips;
     private String filter = "All";
     private boolean refreshQueued;
+    private java.util.Map<String,String> reasons;
+    private Runnable rerank;
+    public void setDiscoveryFeedback(java.util.Map<String,String> reasons, Runnable rerank) {
+        this.reasons = reasons;
+        this.rerank = rerank;
+    }
 
     private static final class FeedItem {
         Video video;
@@ -187,6 +193,7 @@ public final class MobileVideoFeed {
     public void setRows(ObjectAdapter rows) {
         if (rows == null) return;
         ArrayList<FeedItem> next = new ArrayList<>();
+        Set<String> seen = new LinkedHashSet<>();
         for (int r = 0; r < rows.size(); r++) {
             Object value = rows.get(r);
             if (!(value instanceof ListRow)) continue;
@@ -199,7 +206,9 @@ public final class MobileVideoFeed {
                 if (item instanceof Video && !((Video) item).isChapter &&
                         !TextUtils.equals(((Video) item).videoId, excludedVideoId) &&
                         !String.valueOf(category).toLowerCase(Locale.ROOT).contains("chapter")) {
-                    next.add(new FeedItem((Video) item, category));
+                    Video video = (Video) item;
+                    if (excludedVideoId != null && video.videoId != null && !seen.add(video.videoId)) continue;
+                    next.add(new FeedItem(video, category));
                 }
             }
         }
@@ -272,6 +281,7 @@ public final class MobileVideoFeed {
             if (!TextUtils.isEmpty(item.category)) categories.add(item.category);
             if (categories.size() >= 12) break;
         }
+        chipsScroll.setVisibility(categories.size() > 1 ? View.VISIBLE : View.GONE);
         if (!categories.contains(filter)) filter = "All";
         chipsRow.removeAllViews();
         for (String category : categories) {
@@ -406,7 +416,9 @@ public final class MobileVideoFeed {
             Video video = displayed.get(index).video;
             h.title.setText(video.getTitle());
             CharSequence second = video.getSecondTitle();
-            h.metadata.setText(second != null ? second : video.getAuthor());
+            CharSequence info = second != null ? second : video.getAuthor();
+            String reason = reasons == null ? null : reasons.get(video.videoId);
+            h.metadata.setText(reason == null ? info : reason + "\n" + (info == null ? "" : info));
             String author = video.getAuthor();
             String initial = author == null || author.length() == 0 ? "S" :
                     author.substring(0, 1).toUpperCase(Locale.getDefault());
@@ -431,6 +443,29 @@ public final class MobileVideoFeed {
                     return true;
                 });
                 if (!TextUtils.isEmpty(video.videoId)) {
+                    if (!video.incognito) {
+                        boolean saved = MobileProfile.saved(context, video);
+                        menu.getMenu().add(saved ? "Remove from phone" : "Save on this phone")
+                                .setOnMenuItemClickListener(item -> {
+                                    MobileProfile.change(context, "saved", video, !saved);
+                                    android.widget.Toast.makeText(context, saved ? "Removed" : "Saved on this phone",
+                                            android.widget.Toast.LENGTH_SHORT).show();
+                                    return true;
+                                });
+                    }
+                    if (rerank != null) {
+                        menu.getMenu().add("Not interested").setOnMenuItemClickListener(item -> {
+                            MobileProfile.hide(context,"hidden", video.videoId);
+                            rerank.run();
+                            return true;
+                        });
+                        if (!TextUtils.isEmpty(video.channelId))
+                            menu.getMenu().add("Don’t recommend this channel").setOnMenuItemClickListener(item -> {
+                                MobileProfile.hide(context,"blocked", video.channelId);
+                                rerank.run();
+                                return true;
+                            });
+                    }
                     menu.getMenu().add("Copy video link").setOnMenuItemClickListener(item -> {
                         ClipboardManager clipboard = (ClipboardManager)
                                 context.getSystemService(Context.CLIPBOARD_SERVICE);

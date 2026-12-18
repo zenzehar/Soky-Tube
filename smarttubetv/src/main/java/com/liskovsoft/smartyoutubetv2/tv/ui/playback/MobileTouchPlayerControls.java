@@ -1,5 +1,6 @@
 package com.liskovsoft.smartyoutubetv2.tv.ui.playback;
 
+import com.liskovsoft.smartyoutubetv2.tv.ui.common.MobileProfile;
 import android.content.Context;
 import android.graphics.Point;
 import android.graphics.Rect;
@@ -73,6 +74,9 @@ final class MobileTouchPlayerControls {
     private final Handler handler = new Handler(Looper.getMainLooper());
     private boolean visible = true;
     private boolean tracking;
+    private Video profileVideo;
+    private String profileKey;
+    private long watchedMs, previousSample;
     private boolean released;
     private boolean running = true;
     private Boolean lastMediaPlaying;
@@ -379,8 +383,8 @@ final class MobileTouchPlayerControls {
         addButton(top, R.drawable.mobile_ic_back, "Back", activity::onBackPressed, 54);
         View filler = new View(activity);
         top.addView(filler, new LinearLayout.LayoutParams(0, 1, 1f));
-        addButton(top, R.drawable.mobile_ic_pip, "Picture-in-picture",
-                () -> activity.enterMobilePip(true), 54);
+        addButton(top, R.drawable.mobile_ic_pip, "Minimise to phone home screen",
+                () -> activity.enterMobilePip(false), 54);
         addButton(top, R.drawable.mobile_ic_settings, "Settings", this::showOptions, 54);
 
         center = new LinearLayout(activity);
@@ -668,17 +672,24 @@ final class MobileTouchPlayerControls {
     void openSettings() { if (!controlsLocked) showOptions(); }
 
     private void showOptions() {
-        showSheet("Settings", null,
-                new String[]{"Quality", "Playback speed", "Audio language", "Audio quality",
-                        "Captions", "Chapters", "Comments", "Advanced options",
-                        "Picture-in-picture", "Background audio", "Sleep timer",
-                        "Screen zoom", "Lock touch controls"},
-                new Runnable[]{this::showQuality, this::showSpeeds, this::showAudioLanguage,
-                        this::showAudioQuality, this::showCaptions, this::showChapters,
-                        player::openMobileComments, this::showAdvancedOptions,
-                        () -> activity.enterMobilePip(true),
-                        activity::startMobileBackgroundAudio, this::showSleepTimer,
-                        this::showZoom, () -> setControlsLocked(true)});
+        FormatItem selected = player.getVideoFormat();
+        String quality = selected != null && selected.getHeight() > 0 && selected.getHeight() < 10000
+                ? selected.getHeight() + "p" : "Auto";
+        String captions = "Off";
+        List<FormatItem> tracks = player.getSubtitleFormats();
+        if (tracks != null) for (FormatItem track : tracks)
+            if (track != null && track.isSelected() && track.getLanguage() != null)
+                captions = track.getLanguage();
+        long timer = MobileSleepTimer.remainingMs();
+        showSheet("Playback settings", null,
+                new String[]{"Quality    ·    " + quality + "   ›", "Playback speed    ·    " +
+                        String.format(Locale.getDefault(), "%.2f×", player.getSpeed()) + "   ›",
+                        "Captions    ·    " + captions + "   ›", "Audio track   ›",
+                        "Sleep timer    ·    " + (timer > 0 ? format(timer) : "Off") + "   ›",
+                        "Lock touch controls", "More settings   ›"},
+                new Runnable[]{this::showQuality, this::showSpeeds, this::showCaptions,
+                        this::showAudioLanguage, this::showSleepTimer,
+                        () -> setControlsLocked(true), this::showAdvancedOptions});
     }
 
     /** The provider may offer several bitrates for each audio language.
@@ -811,18 +822,17 @@ final class MobileTouchPlayerControls {
     }
 
     private void showAdvancedOptions() {
-        showSheet("Advanced options", null,
-                new String[]{"Video information", "Loop video",
-                        "SponsorBlock settings", "Audio language", "Audio quality",
-                        "Exact resolution", "Playback speed",
-                        "Copy playback diagnostics"},
-                new Runnable[]{() -> runAction(R.id.action_info),
-                        () -> runAction(R.id.action_repeat),
+        showSheet("More settings", null,
+                new String[]{"Loop video", "Screen zoom    ·    " + zoomPercent + "%   ›",
+                        "Audio quality   ›", "Chapters   ›", "Background audio",
+                        "Minimise to system PiP", "SponsorBlock settings   ›",
+                        "Video information", "Copy playback diagnostics"},
+                new Runnable[]{() -> runAction(R.id.action_repeat), this::showZoom,
+                        this::showAudioQuality, this::showChapters, activity::startMobileBackgroundAudio,
+                        () -> activity.enterMobilePip(false),
                         () -> com.liskovsoft.smartyoutubetv2.common.app.presenters.settings
                                 .SponsorBlockSettingsPresenter.instance(activity).show(),
-                        this::showAudioLanguage, this::showAudioQuality,
-                        this::showAdvancedQuality, this::showSpeeds,
-                        activity::copyMobileVideoDiagnostics});
+                        () -> runAction(R.id.action_info), activity::copyMobileVideoDiagnostics});
     }
 
     private void showChapters() {
@@ -1003,7 +1013,18 @@ final class MobileTouchPlayerControls {
         sheetHeader.setGravity(Gravity.CENTER_VERTICAL);
         layout.addView(sheetHeader,new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,dp(52)));
-        if (!"Settings".equals(title)) {
+        Runnable parentSheet = title.startsWith("Advanced · Quality") ? this::showQuality :
+                ("Audio quality".equals(title) || "Screen zoom".equals(title) ||
+                 "Chapters".equals(title)) ? this::showAdvancedOptions : this::showOptions;
+        if (!"Playback settings".equals(title)) {
+            sheet.setOnKeyListener((dialog, key, event) -> {
+                if (key != android.view.KeyEvent.KEYCODE_BACK) return false;
+                if (event.getAction() == android.view.KeyEvent.ACTION_UP && !event.isCanceled()) {
+                    sheet.dismiss();
+                    parentSheet.run();
+                }
+                return true;
+            });
             TextView back = new TextView(activity);
             back.setText("‹");
             back.setTextSize(32);
@@ -1013,9 +1034,7 @@ final class MobileTouchPlayerControls {
             sheetHeader.addView(back,new LinearLayout.LayoutParams(dp(48),dp(48)));
             back.setOnClickListener(v -> {
                 sheet.dismiss();
-                if (title.startsWith("Advanced · Quality")) showQuality();
-                else if ("Audio language".equals(title) || "Advanced options".equals(title)) showOptions();
-                else showOptions();
+                parentSheet.run();
             });
         }
         TextView heading = new TextView(activity);
@@ -1053,7 +1072,9 @@ final class MobileTouchPlayerControls {
             final Runnable action = actions[i];
             TextView row = new TextView(activity);
             row.setText(labels[i]);
-            row.setTextColor(Color.WHITE);
+            row.setTextColor(labels[i].contains("✓") ? 0xFF64D4C5 : Color.WHITE);
+            row.setBackground(com.liskovsoft.smartyoutubetv2.tv.ui.common.MobileAppearance
+                    .ripple(activity, Color.TRANSPARENT, 12));
             row.setTextSize(16);
             row.setGravity(Gravity.CENTER_VERTICAL);
             row.setPadding(dp(14),dp(8),dp(14),dp(8));
@@ -1138,6 +1159,9 @@ final class MobileTouchPlayerControls {
     }
 
     void onVideoChanged(Video video) {
+        profileVideo = video;
+        profileKey = MobileProfile.key();
+        watchedMs = previousSample = 0L;
         finishHold();
         seeks.reset();
         if (controlsLocked) setControlsLocked(false);
@@ -1174,6 +1198,17 @@ final class MobileTouchPlayerControls {
         if (tracking) return;
         long duration = Math.max(0L, player.getDurationMs());
         long position = Math.max(0L, player.getPositionMs());
+        if (profileVideo != null && !profileVideo.incognito) {
+            long delta = position - previousSample;
+            if (playing && delta > 0 && delta < 2500) watchedMs += delta;
+            previousSample = position;
+            if (watchedMs >= 10000 || (duration > 0 && watchedMs >= duration * .5)) {
+                if (MobileProfile.key().equals(profileKey) &&
+                        MobileProfile.prefs(activity).getBoolean("history_enabled", true))
+                    MobileProfile.change(activity, "history", profileVideo, true);
+                profileVideo = null;
+            }
+        }
         refreshSponsorMarkers(duration);
         if (scrubPreviews != null) scrubPreviews.refresh();
         if (duration != chapterMarkerDuration) {

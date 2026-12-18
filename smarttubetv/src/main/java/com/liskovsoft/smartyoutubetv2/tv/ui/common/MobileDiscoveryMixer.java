@@ -25,6 +25,8 @@ public final class MobileDiscoveryMixer {
         public final int source;
         public final boolean subscribed;
         public final T value;
+        public double affinity;
+        public String reason;
         public Item(String id, String title, String channel,
                 int source, boolean subscribed, T value) {
             this.id = id;
@@ -75,12 +77,20 @@ public final class MobileDiscoveryMixer {
         int limit = Math.min(maximum, pool.size());
         for (int position = 0; position < limit; position++) {
             int slot = position % 20;
-            int preferred = slot < 12 ? FOR_YOU : slot < 17 ? SUBSCRIPTIONS : EXPLORE;
+            int preferred = slot == 4 || slot == 11 || slot == 17 ? EXPLORE :
+                    slot % 4 == 2 ? SUBSCRIPTIONS : FOR_YOU;
             Item<T> best = choose(pool, used, prior, byChannel, interests,
                     watchedChannels, preferred, random, true);
             if (best == null) best = choose(pool, used, prior, byChannel, interests,
                     watchedChannels, preferred, random, false);
             if (best == null) break;
+            if (best.reason == null && watchedChannels.contains(best.channel))
+                best.reason = "Channel you’ve watched";
+            if (best.reason == null) for (String word : tokenize(best.title)) {
+                if (interests.containsKey(word)) { best.reason = "From your history · " + word; break; }
+            }
+            if (best.reason == null) best.reason = best.subscribed ? "From subscriptions" :
+                    best.source == EXPLORE ? "Explore a different topic" : "From your recommendations";
             result.add(best);
             used.add(best.id);
             if (!best.channel.isEmpty())
@@ -99,15 +109,15 @@ public final class MobileDiscoveryMixer {
         for (Item<T> candidate : pool) {
             if (used.contains(candidate.id)) continue;
             if (onlyPreferred && candidate.source != preferred) continue;
-            double score = random.nextDouble() * 4.5;
-            if (prior.contains(candidate.id)) score -= 6.0;
+            double score = random.nextDouble() * 1.1 + candidate.affinity;
+            if (prior.contains(candidate.id)) score -= 12.0;
             if (candidate.subscribed) score += 1.6;
-            if (watchedChannels.contains(candidate.channel)) score += 1.3;
+            if (watchedChannels.contains(candidate.channel)) score += 2.2;
             if (!candidate.channel.isEmpty() && byChannel.containsKey(candidate.channel))
                 score -= byChannel.get(candidate.channel) * 1.7;
             for (String word : tokenize(candidate.title)) {
                 Integer frequency = interests.get(word);
-                if (frequency != null) score += Math.min(0.35, 0.09 * frequency);
+                if (frequency != null) score += Math.min(1.8, 0.65 * frequency);
             }
             if (score > top) {
                 top = score;
@@ -125,11 +135,11 @@ public final class MobileDiscoveryMixer {
         }
     }
 
-    private static Set<String> tokenize(String title) {
+    public static Set<String> tokenize(String title) {
         Set<String> tokens = new HashSet<>();
         if (title == null) return tokens;
         for (String word : title.toLowerCase(Locale.ROOT).split("[^\\p{L}\\p{Nd}]+")) {
-            if (word.length() >= 4 && word.length() <= 28 &&
+            if (word.length() >= 3 && word.length() <= 28 &&
                     !word.equals("video") && !word.equals("watch") &&
                     !word.equals("the") && !word.equals("with") &&
                     !word.equals("that") && !word.equals("from") &&

@@ -40,6 +40,9 @@ final class MobileCommentsSheet {
     private boolean fetching = true;
     private boolean closed;
     private int loadedCount;
+    private final java.util.List<CommentItem> loadedItems = new java.util.ArrayList<>();
+    private boolean repliesFirst;
+    private TextView countLabel;
     private View activityDecor;
     private View.OnLayoutChangeListener windowResizeListener;
 
@@ -68,6 +71,21 @@ final class MobileCommentsSheet {
                 0,ViewGroup.LayoutParams.WRAP_CONTENT,1f);
         headingLp.setMargins(dp(10),0,0,0);
         toolbar.addView(heading,headingLp);
+        countLabel = heading;
+        TextView sort = label("Default ▾", 14, MobileAppearance.accent(activity), true);
+        sort.setGravity(Gravity.CENTER);
+        sort.setContentDescription("Sort loaded comments");
+        toolbar.addView(sort, new LinearLayout.LayoutParams(dp(112), dp(48)));
+        sort.setOnClickListener(v -> new android.app.AlertDialog.Builder(activity)
+                .setTitle("Sort loaded comments")
+                .setSingleChoiceItems(new String[]{"Default order", "With replies first"},
+                        repliesFirst ? 1 : 0, (d,i) -> {
+                            d.dismiss();
+                            repliesFirst = i == 1;
+                            sort.setText(repliesFirst ? "Replies first ▾" : "Default ▾");
+                            redraw();
+                            scrollToTop();
+                        }).show());
         TextView close = label("×",30,MobileAppearance.ink(activity),false);
         close.setGravity(Gravity.CENTER);
         close.setContentDescription("Close comments");
@@ -175,10 +193,23 @@ final class MobileCommentsSheet {
         return view;
     }
 
+    private void scrollToTop() { scroll.scrollTo(0,0); }
+
+    private void redraw() {
+        if (loadedItems.isEmpty()) return;
+        comments.removeAllViews();
+        java.util.List<CommentItem> ordered = new java.util.ArrayList<>(loadedItems);
+        if (repliesFirst) java.util.Collections.sort(ordered, (a,b) ->
+                Boolean.compare(b.getNestedCommentsKey() != null, a.getNestedCommentsKey() != null));
+        for (CommentItem item : ordered) appendComment(item);
+        if (group != null && group.getNextCommentsKey() != null) comments.addView(status);
+    }
+
     private void renderGroup(CommentGroup data) {
         if (closed) return;
         fetching = false;
         if (data == null || data.getComments() == null) {
+            if (status.getParent() == null) comments.addView(status);
             status.setText(loadedCount == 0 ? "Comments unavailable for this video"
                     : "Could not load more comments");
             status.setVisibility(View.VISIBLE);
@@ -189,9 +220,12 @@ final class MobileCommentsSheet {
         List<CommentItem> items = data.getComments();
         for (CommentItem item : items) {
             if (item == null || item.isEmpty()) continue;
-            appendComment(item);
+            loadedItems.add(item);
+            if (!repliesFirst) appendComment(item);
             loadedCount++;
         }
+        if (repliesFirst) redraw();
+        if (loadedCount > 0) countLabel.setContentDescription(loadedCount + " comments loaded");
         if (loadedCount == 0) {
             comments.removeAllViews();
             status.setText("No comments yet");
@@ -240,12 +274,30 @@ final class MobileCommentsSheet {
                 14,MobileAppearance.ink(activity),false);
         body.setAutoLinkMask(Linkify.WEB_URLS);
         body.setPadding(0,dp(4),0,dp(6));
+        body.setMaxLines(4);
+        body.setEllipsize(android.text.TextUtils.TruncateAt.END);
         content.addView(body);
+        TextView more = label("Read more", 14, MobileAppearance.accent(activity), true);
+        more.setVisibility(View.GONE);
+        more.setMinimumHeight(dp(40));
+        more.setGravity(Gravity.CENTER_VERTICAL);
+        content.addView(more);
+        body.post(() -> {
+            if (closed || body.getLayout() == null) return;
+            int last = body.getLayout().getLineCount() - 1;
+            if (last >= 0 && body.getLayout().getEllipsisCount(last) > 0)
+                more.setVisibility(View.VISIBLE);
+        });
+        more.setOnClickListener(v -> {
+            boolean expand = body.getMaxLines() == 4;
+            body.setMaxLines(expand ? Integer.MAX_VALUE : 4);
+            more.setText(expand ? "Show less" : "Read more");
+        });
         String likes = item.getLikeCount();
         if (likes != null && !likes.isEmpty()) {
             TextView like = label("👍  "+ likes,13,MobileAppearance.muted(activity),false);
             like.setPadding(0,dp(7),0,dp(7));
-            like.setContentDescription("Like comment");
+            like.setContentDescription(likes + " likes. Comment options");
             content.addView(like);
             like.setOnClickListener(v -> receiver.onCommentLongClicked(item));
         }
@@ -258,6 +310,11 @@ final class MobileCommentsSheet {
             content.addView(replies);
             replies.setOnClickListener(v -> receiver.onCommentClicked(item));
         }
+        TextView options = label("⋮", 22, MobileAppearance.muted(activity), true);
+        options.setGravity(Gravity.CENTER);
+        options.setContentDescription("Comment options");
+        block.addView(options, new LinearLayout.LayoutParams(dp(44),dp(48)));
+        options.setOnClickListener(v -> receiver.onCommentLongClicked(item));
         block.setOnLongClickListener(v -> {
             receiver.onCommentLongClicked(item);
             return true;

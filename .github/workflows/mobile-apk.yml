@@ -78,58 +78,13 @@ jobs:
           test -n "$SDK_MANAGER"
           yes | "$SDK_MANAGER" --licenses > /dev/null || true
           "$SDK_MANAGER" "platforms;android-34" "build-tools;34.0.0" "ndk;21.0.6113669"
-      - name: Test responsive phone and tablet sizing
+      - name: Test mobile playback, discovery, Android Auto, gestures and layout
         run: |
           chmod +x gradlew
-          ./gradlew --no-daemon --stacktrace :smarttubetv:testStmobileDebugUnitTest --tests "*MobileUiSizingTest"
+          ./gradlew --no-daemon --stacktrace :smarttubetv:testStmobileDebugUnitTest --tests "*MobileUiSizingTest" --tests "*MobilePipLifecyclePolicyTest" --tests "*MobilePipMorphGeometryTest" --tests "*MobilePipDragMathTest" --tests "*MobileSystemBarsTest" --tests "*MobileScreenTransitionPolicyTest" --tests "*MobileDoubleTapSeekPolicyTest" --tests "*MobilePlayerGesturePolicyTest" --tests "*MobileAudioTrackPolicyTest" --tests "*MobileRotationSurfacePolicyTest" --tests "*MobileCarPlaybackPolicyTest" --tests "*MobileMediaButtonIntentPolicyTest" --tests "*MobileScreenLockPolicyTest" --tests "*MobileDiscoveryMixerTest" --tests "*MobileDiscoveryRefreshPolicyTest" --tests "*MobilePipServicePolicyTest" --tests "*MobileCarSeekPolicyTest" --tests "*MobileCarResumePolicyTest" --tests "*MobileCarRequestGateTest" --tests "*MobileCarHandoffTest" --tests "*MobileCarRecoveryTest" --tests "*MobileDiscoveryAffinityTest"
       - name: Test null-video duration regression
         run: |
           ./gradlew --no-daemon --stacktrace :common:testStbetaDebugUnitTest --tests "*ExoPlayerControllerDurationTest"
-      - name: Test PiP dismiss and fullscreen lifecycle
-        run: |
-          ./gradlew --no-daemon --stacktrace :smarttubetv:testStmobileDebugUnitTest --tests "*MobilePipLifecyclePolicyTest"
-      - name: Test full-screen PiP morph geometry
-        run: |
-          ./gradlew --no-daemon --stacktrace :smarttubetv:testStmobileDebugUnitTest --tests "*MobilePipMorphGeometryTest"
-      - name: Test finger drag, flick and phone safe areas
-        run: |
-          ./gradlew --no-daemon --stacktrace :smarttubetv:testStmobileDebugUnitTest --tests "*MobilePipDragMathTest" --tests "*MobileSystemBarsTest"
-      - name: Test lock screen and Home-to-PiP lifecycle
-        run: |
-          ./gradlew --no-daemon --stacktrace :smarttubetv:testStmobileDebugUnitTest --tests "*MobileScreenTransitionPolicyTest"
-      - name: Test exact double-tap seeking and boundary clamping
-        run: |
-          ./gradlew --no-daemon --stacktrace :smarttubetv:testStmobileDebugUnitTest --tests "*MobileDoubleTapSeekPolicyTest" --tests "*MobilePlayerGesturePolicyTest"
-      - name: Test original and dubbed audio grouping
-        run: |
-          ./gradlew --no-daemon --stacktrace :smarttubetv:testStmobileDebugUnitTest --tests "*MobileAudioTrackPolicyTest"
-      - name: Test first fullscreen measured-surface recovery
-        run: |
-          ./gradlew --no-daemon --stacktrace :smarttubetv:testStmobileDebugUnitTest --tests "*MobileRotationSurfacePolicyTest"
-      - name: Test paused Android Auto media-session retention
-        run: |
-          ./gradlew --no-daemon --stacktrace :smarttubetv:testStmobileDebugUnitTest --tests "*MobileCarPlaybackPolicyTest"
-      - name: Test Android 12+ media button PendingIntent mutability
-        run: |
-          ./gradlew --no-daemon --stacktrace :smarttubetv:testStmobileDebugUnitTest --tests "*MobileMediaButtonIntentPolicyTest"
-      - name: Test screen-lock playback continuity policy
-        run: |
-          ./gradlew --no-daemon --stacktrace :smarttubetv:testStmobileDebugUnitTest --tests "*MobileScreenLockPolicyTest"
-      - name: Test general-interest Discover diversity and manual refresh only
-        run: |
-          ./gradlew --no-daemon --stacktrace :smarttubetv:testStmobileDebugUnitTest --tests "*MobileDiscoveryMixerTest" --tests "*MobileDiscoveryRefreshPolicyTest"
-      - name: Test minimize-to-PiP task removal protection
-        run: |
-          ./gradlew --no-daemon --stacktrace :smarttubetv:testStmobileDebugUnitTest --tests "*MobilePipServicePolicyTest"
-      - name: Test Android Auto exact 10-second seek boundaries
-        run: |
-          ./gradlew --no-daemon --stacktrace :smarttubetv:testStmobileDebugUnitTest --tests "*MobileCarSeekPolicyTest"
-      - name: Test Android Auto cold resumption without unlocking phone
-        run: |
-          ./gradlew --no-daemon --stacktrace :smarttubetv:testStmobileDebugUnitTest --tests "*MobileCarResumePolicyTest"
-      - name: Test Android Auto asynchronous commands and handoff position
-        run: |
-          ./gradlew --no-daemon --stacktrace :smarttubetv:testStmobileDebugUnitTest --tests "*MobileCarRequestGateTest" --tests "*MobileCarHandoffTest"
       - name: Build permanently signed mobile APK
         run: |
           test -s keystore.properties
@@ -153,6 +108,10 @@ jobs:
             COUNT="$(printf '%s\n' "$REPORT" | grep -Ec '^Signer #[0-9]+ certificate SHA-256 digest:' || true)"
             ACTUAL="$(printf '%s\n' "$REPORT" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | tr '[:upper:]' '[:lower:]')"
             [[ "$COUNT" == 1 && "$ACTUAL" == "$EXPECTED" ]] || { echo "::error::Unexpected APK signer: $apk"; exit 1; }
+            MANIFEST="$("$AAPT" dump xmltree "$apk" AndroidManifest.xml)"
+            for declaration in com.google.android.gms.car.application android.media.browse.MediaBrowserService MobilePlaybackService; do
+              grep -Fq "$declaration" <<< "$MANIFEST" || { echo "::error::Missing Android Auto declaration $declaration"; exit 1; }
+            done
             BADGING="$("$AAPT" dump badging "$apk")"
             [[ "$BADGING" == *"package: name='com.sokytube.mobile'"* ]] || { echo "::error::Unexpected APK application ID."; exit 1; }
             CODE="$(printf '%s\n' "$BADGING" | sed -n "s/^package:.*versionCode='\([0-9][0-9]*\)'.*/\1/p")"

@@ -1,5 +1,6 @@
 package com.liskovsoft.smartyoutubetv2.tv.ui.search.tags;
 
+import com.liskovsoft.smartyoutubetv2.tv.ui.common.MobileProfile;
 import android.app.Activity;
 import android.content.Context;
 import android.graphics.Color;
@@ -119,7 +120,7 @@ final class MobileSearchPanel {
                 .setTitle("Clear recent searches?")
                 .setMessage("This removes searches saved locally in Soky Tube on this device.")
                 .setPositiveButton("Clear", (dialog, which) -> {
-                    context.getSharedPreferences("mobile_search_history", Context.MODE_PRIVATE)
+                    MobileProfile.prefs(context)
                             .edit().remove("queries").apply();
                     requestSuggestions(input.getText().toString());
                 }).setNegativeButton("Cancel", null).show());
@@ -253,8 +254,7 @@ final class MobileSearchPanel {
         ArrayList<String> output = new ArrayList<>();
         String needle = filter == null ? "" : filter.trim().toLowerCase(java.util.Locale.ROOT);
         try {
-            org.json.JSONArray array = new org.json.JSONArray(context
-                    .getSharedPreferences("mobile_search_history", Context.MODE_PRIVATE)
+            org.json.JSONArray array = new org.json.JSONArray(MobileProfile.prefs(context)
                     .getString("queries", "[]"));
             for (int i = 0; i < array.length() && output.size() < 15; i++) {
                 String item = array.optString(i, "").trim();
@@ -266,13 +266,13 @@ final class MobileSearchPanel {
     }
 
     private void rememberQuery(String query) {
-        if (query.length() > 250) return;
+        if (query.length() > 250 || !MobileProfile.prefs(context).getBoolean("history_enabled", true)) return;
         org.json.JSONArray updated = new org.json.JSONArray();
         updated.put(query);
         for (String existing : recentQueries("")) {
             if (!query.equalsIgnoreCase(existing) && updated.length() < 15) updated.put(existing);
         }
-        context.getSharedPreferences("mobile_search_history", Context.MODE_PRIVATE)
+        MobileProfile.prefs(context)
                 .edit().putString("queries", updated.toString()).apply();
     }
 

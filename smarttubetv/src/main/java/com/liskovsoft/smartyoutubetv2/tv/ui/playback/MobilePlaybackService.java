@@ -126,7 +126,17 @@ public final class MobilePlaybackService extends MediaBrowserServiceCompat {
         floatingPlaybackExpected = expected;
     }
 
+    static void carEvent(String event) {
+        if (activeService != null) activeService.recordMobileServiceEvent(event);
+    }
+
     private void recordMobileServiceEvent(String event) {
+        android.content.SharedPreferences log = getSharedPreferences("soky_video_diagnostics", MODE_PRIVATE);
+        String trace = android.text.format.DateFormat.format("HH:mm:ss", System.currentTimeMillis()) +
+                "  " + event + "\n" + log.getString("audio_trace", "");
+        String[] lines = trace.split("\n");
+        log.edit().putString("audio_trace", android.text.TextUtils.join("\n",
+                java.util.Arrays.copyOf(lines, Math.min(20, lines.length)))).apply();
         getSharedPreferences("soky_video_diagnostics", MODE_PRIVATE).edit()
                 .putString("last_service_event",
                         android.os.SystemClock.elapsedRealtime() + "ms: " + event +
@@ -135,6 +145,7 @@ public final class MobilePlaybackService extends MediaBrowserServiceCompat {
                         " / foreground=" + foreground).apply();
     }
     private final Handler handler = new Handler(Looper.getMainLooper());
+    private int lastLoggedState = -1;
     private boolean foreground;
     private Boolean requestedPlaying;
     private MediaControllerCompat observedController;
@@ -146,6 +157,15 @@ public final class MobilePlaybackService extends MediaBrowserServiceCompat {
     private final MediaControllerCompat.Callback controllerCallback =
             new MediaControllerCompat.Callback() {
         @Override public void onPlaybackStateChanged(PlaybackStateCompat state) {
+            if (state != null && state.getState() != lastLoggedState) {
+                lastLoggedState = state.getState();
+                String name = lastLoggedState == PlaybackStateCompat.STATE_PLAYING ? "playing" :
+                        lastLoggedState == PlaybackStateCompat.STATE_PAUSED ? "paused" :
+                        lastLoggedState == PlaybackStateCompat.STATE_BUFFERING ? "buffering" :
+                        lastLoggedState == PlaybackStateCompat.STATE_STOPPED ? "stopped" :
+                        lastLoggedState == PlaybackStateCompat.STATE_ERROR ? "error" : "state-" + lastLoggedState;
+                recordMobileServiceEvent((fragmentSessionOwner ? "phone-" : "car-") + name);
+            }
             if (state != null && (state.getState() == PlaybackStateCompat.STATE_ERROR
                     || state.getState() == PlaybackStateCompat.STATE_STOPPED)) {
                 requestedPlaying = null;
@@ -393,8 +413,10 @@ public final class MobilePlaybackService extends MediaBrowserServiceCompat {
         // A driver-safe audio-only media root, with no browsing video thumbnails.
         // Detect the connected car client; it must be able to resume a
         // previously paused ExoPlayer without first waking/unlocking phone UI.
-        if (isCarMediaBrowserClient(clientPackageName))
+        if (isCarMediaBrowserClient(clientPackageName)) {
             carMediaBrowserConnected = true;
+            recordMobileServiceEvent("car-browser-connected");
+        }
         return new BrowserRoot(AUTO_ROOT, null);
     }
 
@@ -593,6 +615,7 @@ public final class MobilePlaybackService extends MediaBrowserServiceCompat {
     }
 
     @Override public void onDestroy() {
+        recordMobileServiceEvent("service-destroyed");
         if (observedController != null) {
             observedController.unregisterCallback(controllerCallback);
             observedController = null;

@@ -13,5 +13,9 @@
             android:showWhenLocked="false"
             android:turnScreenOn="false"
             tools:replace="android:launchMode,android:showWhenLocked" />
+        <service android:name="com.liskovsoft.smartyoutubetv2.tv.ui.playback.MobilePlaybackService"
+            android:label="Soky Tube"
+            android:icon="@mipmap/app_icon"
+            android:stopWithTask="false" />
     </application>
 </manifest>

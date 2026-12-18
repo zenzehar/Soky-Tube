@@ -64,6 +64,40 @@ final class MobileCarAudioEngine {
     private MobileCarResumeState current;
     private boolean released;
     private boolean positionReady;
+    private int retries;
+    private Runnable pendingRetry;
+    private long lastErrorAt;
+
+    private void cancelRetry() {
+        if (pendingRetry != null) main.removeCallbacks(pendingRetry);
+        pendingRetry = null;
+    }
+
+    private void recoverSource(long request, SimpleExoPlayer attached) {
+        long now = android.os.SystemClock.elapsedRealtime();
+        if (now - lastErrorAt > 120_000L) retries = 0;
+        lastErrorAt = now;
+        if (pendingRetry != null) return;
+        if (!MobileCarRecovery.allowed(retries, attached.getPlayWhenReady(),
+                requests.isCurrent(request), released)) {
+            fail(request, "source");
+            return;
+        }
+        saveCheckpoint();
+        int attempt = ++retries;
+        MobilePlaybackService.carEvent("source-retry-" + attempt);
+        pendingRetry = () -> {
+            pendingRetry = null;
+            if (released || player != attached || !requests.isCurrent(request)
+                    || !attached.getPlayWhenReady()) return;
+            try {
+                attached.retry();
+            } catch (RuntimeException failure) {
+                fail(request, "retry");
+            }
+        };
+        main.postDelayed(pendingRetry, attempt == 1 ? 1500L : 4500L);
+    }
 
     MobileCarAudioEngine(Context context, MediaSessionCompat session, Runnable onFailed,
             Runnable onStopped) {
@@ -142,7 +176,10 @@ final class MobileCarAudioEngine {
             final SimpleExoPlayer attached = player;
             player.addListener(new Player.EventListener() {
                 @Override public void onPlayerError(ExoPlaybackException exception) {
-                    if (player == attached) fail(request, exception.getMessage());
+                    if (released || player != attached) return;
+                    if (exception.type == ExoPlaybackException.TYPE_SOURCE)
+                        recoverSource(request, attached);
+                    else fail(request, "decoder");
                 }
                 @Override public void onPlayerStateChanged(boolean ready, int state) {
                     if (released || player != attached) return;
@@ -177,6 +214,14 @@ final class MobileCarAudioEngine {
             // Stop must release the service-owned player (not leave an idle
             // decoder whose next Play has no source to prepare).
             connector.setControlDispatcher(new DefaultControlDispatcher() {
+                @Override public boolean dispatchSetPlayWhenReady(Player p, boolean play) {
+                    cancelRetry();
+                    if (play && p == player && player.getPlaybackError() != null) {
+                        retries = 0;
+                        ((SimpleExoPlayer) p).retry();
+                    }
+                    return super.dispatchSetPlayWhenReady(p, play);
+                }
                 @Override public boolean dispatchStop(Player p, boolean reset) {
                     if (onStopped != null) onStopped.run();
                     return true;
@@ -257,6 +302,7 @@ final class MobileCarAudioEngine {
     private void fail(long request, String why) {
         if (!requests.isCurrent(request)) return;
         // Resolver/HTTP errors may include ephemeral URLs; never log them.
+        MobilePlaybackService.carEvent("car-playback-error");
         Log.e(TAG, "Audio-only car resume failed");
         requests.cancel();
         disposeLookup();
@@ -275,6 +321,7 @@ final class MobileCarAudioEngine {
 
     private void playCurrent() {
         if (player == null) return;
+        if (player.getPlaybackError() != null) { cancelRetry(); retries = 0; player.retry(); }
         if (player.getPlaybackState() == Player.STATE_ENDED)
             player.seekTo(player.getCurrentWindowIndex(), C.TIME_UNSET);
         player.setPlayWhenReady(true);
@@ -313,6 +360,7 @@ final class MobileCarAudioEngine {
     }
 
     void pause() {
+        cancelRetry();
         if (player != null) {
             player.setPlayWhenReady(false);
             saveCheckpoint();
@@ -343,6 +391,7 @@ final class MobileCarAudioEngine {
     }
 
     private void releasePlayer() {
+        cancelRetry();
         main.removeCallbacks(checkpoint);
         saveCheckpoint();
         if (connector != null) {

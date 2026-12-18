@@ -46,6 +46,7 @@ public final class MobileSignInFragment extends Fragment implements SignInView {
     private TextView status;
     private TextView openBrowser;
     private TextView showQr;
+    private boolean needsCode;
     private String signInLink;
     private String userCode;
     private boolean qrExpanded;
@@ -97,7 +98,7 @@ public final class MobileSignInFragment extends Fragment implements SignInView {
         back.setContentDescription("Close sign-in");
         toolbar.addView(back, new LinearLayout.LayoutParams(dp(52), dp(52)));
         back.setOnClickListener(v -> close());
-        TextView title = text("Sign in", 21, 0xFF171717, true);
+        TextView title = text("Link YouTube", 21, 0xFF171717, true);
         LinearLayout.LayoutParams titleParams = new LinearLayout.LayoutParams(0, -2, 1f);
         titleParams.leftMargin = dp(10);
         toolbar.addView(title, titleParams);
@@ -139,9 +140,9 @@ public final class MobileSignInFragment extends Fragment implements SignInView {
         column.addView(copy, copyParams);
         copy.setOnClickListener(v -> copyCode());
 
-        openBrowser = text("Continue in browser", 17, Color.WHITE, true);
+        openBrowser = text("Continue with Google in browser", 17, Color.WHITE, true);
         openBrowser.setGravity(Gravity.CENTER);
-        openBrowser.setBackground(surface(0xFF171717, 28));
+        openBrowser.setBackground(surface(0xFF087B73, 28));
         LinearLayout.LayoutParams openParams = new LinearLayout.LayoutParams(-1, dp(56));
         openParams.topMargin = dp(16);
         column.addView(openBrowser, openParams);
@@ -151,7 +152,7 @@ public final class MobileSignInFragment extends Fragment implements SignInView {
                         Toast.LENGTH_SHORT).show();
                 return;
             }
-            copyCode();
+            if (needsCode) copyCode();
             status.setText("Approve the sign-in in your browser, then return here. "
                     + "Soky Tube checks automatically.");
             Utils.openLinkExt(requireContext(), signInLink);
@@ -244,7 +245,8 @@ public final class MobileSignInFragment extends Fragment implements SignInView {
                 return;
             }
             userCode = value;
-            signInLink = !TextUtils.isEmpty(fullUrl) ? fullUrl : url;
+            needsCode = TextUtils.isEmpty(fullUrl);
+            signInLink = !needsCode ? fullUrl : url;
             code.setText(value);
             openBrowser.setAlpha(1f);
             status.setText("Waiting for approval. This page updates automatically.");

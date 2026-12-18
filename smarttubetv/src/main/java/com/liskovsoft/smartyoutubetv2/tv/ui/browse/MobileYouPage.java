@@ -1,5 +1,6 @@
 package com.liskovsoft.smartyoutubetv2.tv.ui.browse;
 
+import com.liskovsoft.smartyoutubetv2.tv.ui.common.MobileProfile;
 import android.content.Intent;
 import android.graphics.Color;
 import android.graphics.Typeface;
@@ -126,7 +127,7 @@ final class MobileYouPage {
         LinearLayout.LayoutParams labelsParams = new LinearLayout.LayoutParams(0, -2, 1f);
         labelsParams.leftMargin = dp(15);
         identity.addView(identityLabels, labelsParams);
-        accountName = text("Not signed in", 24, MobileAppearance.ink(activity), true);
+        accountName = text("Local profile", 24, MobileAppearance.ink(activity), true);
         accountName.setSingleLine(true);
         accountName.setEllipsize(TextUtils.TruncateAt.END);
         identityLabels.addView(accountName);
@@ -143,16 +144,9 @@ final class MobileYouPage {
         chips.setGravity(Gravity.CENTER_VERTICAL);
         chipScroller.addView(chips);
         addChip(chips, "Appearance", this::chooseAppearance);
-        addChip(chips, "Switch account", this::openAccountPicker);
+        addChip(chips, "Accounts", this::openAccountPicker);
         addChip(chips, "Google Account", () -> browser("https://myaccount.google.com/"));
-        addChip(chips, "Use without account", () -> new android.app.AlertDialog.Builder(activity)
-                .setTitle("Use without an account?")
-                .setMessage("This selects the signed-out profile. It is not the same as YouTube Incognito mode.")
-                .setPositiveButton("Continue", (dialog, which) -> {
-                    AccountSelectionPresenter.instance(activity).selectAccount(null);
-                    refresh();
-                })
-                .setNegativeButton("Cancel", null).show());
+        addChip(chips, "Local history", this::historyControls);
         LinearLayout.LayoutParams chipParams = new LinearLayout.LayoutParams(-1, dp(58));
         chipParams.topMargin = dp(14);
         page.addView(chipScroller, chipParams);
@@ -171,10 +165,12 @@ final class MobileYouPage {
         menuItem("Your videos", R.drawable.mobile_ic_play, () -> openSection("my videos"));
         menuItem("History", R.drawable.icon_history, () -> openSection("history"));
         menuItem("Your playlists", R.drawable.icon_playlist, () -> openSection("playlist"));
+        menuItem("Saved on this phone", R.drawable.icon_playlist, () -> openLocal("saved"));
+        menuItem("Android Auto diagnostics", R.drawable.mobile_ic_settings, this::carDiagnostics);
         menuItem("Settings", R.drawable.mobile_ic_settings, () -> openSection("settings"));
         separator();
 
-        TextView note = text("Your videos, history and playlists are loaded from the connected account. Some YouTube-specific account features are not supported by Soky Tube.",
+        TextView note = text("Local history and saved videos stay on this phone. Linked accounts use YouTube for their online library.",
                 12, MobileAppearance.muted(activity), false);
         note.setPadding(0, dp(15), dp(8), dp(8));
         page.addView(note);
@@ -238,12 +234,12 @@ final class MobileYouPage {
     private void updateAccount() {
         Account account = MediaServiceManager.instance().getSelectedAccount();
         String name = account != null && !TextUtils.isEmpty(account.getName())
-                ? account.getName() : "Not signed in";
+                ? account.getName() : "Local profile";
         String email = account != null ? account.getEmail() : null;
         accountName.setText(name);
         accountDetails.setText(email != null && !email.isEmpty()
                 ? email + "  ·  Account settings ›"
-                : account == null ? "Sign in to view your account ›" : "Account settings ›");
+                : account == null ? "On this phone  ·  Link YouTube or switch ›" : "Account settings ›");
         String initial = !TextUtils.isEmpty(name) ? name.substring(0, 1).toUpperCase(Locale.getDefault()) : "?";
         initials.setText(initial);
         String imageUrl = account == null ? null : account.getAvatarImageUrl();
@@ -260,6 +256,12 @@ final class MobileYouPage {
         disposeRequests();
         historyRow.removeAllViews();
         playlistsRow.removeAllViews();
+        if (MediaServiceManager.instance().getSelectedAccount() == null) {
+            fillLocal(historyRow, historyHint, "history");
+            fillLocal(playlistsRow, playlistsHint, "saved");
+            refresher.setRefreshing(false);
+            return;
+        }
         historyHint.setText("Loading history…");
         playlistsHint.setText("Loading playlists…");
         // The shared media-service observables are the same sources used by
@@ -461,10 +463,83 @@ final class MobileYouPage {
         shape.setCornerRadius(dp(dpRadius));
         return shape;
     }
+    private void carDiagnostics() {
+        String events = activity.getSharedPreferences("soky_video_diagnostics", 0)
+                .getString("audio_trace", "No playback events recorded yet.");
+        String report = "Android Auto audio • v7.21\n" + events;
+        new android.app.AlertDialog.Builder(activity).setTitle("Android Auto audio")
+                .setMessage("While parked, check Android Auto → Customise launcher. For a GitHub build, Android Auto may require its developer option for unknown sources. Check Samsung sleeping apps too.\n\n" + report)
+                .setPositiveButton("Copy events", (d,w) -> {
+                    android.content.ClipboardManager clip = (android.content.ClipboardManager)
+                            activity.getSystemService(android.content.Context.CLIPBOARD_SERVICE);
+                    if (clip != null) clip.setPrimaryClip(android.content.ClipData.newPlainText("Audio events", report));
+                }).setNegativeButton("Close", null).show();
+    }
+
+    private void historyControls() {
+        android.content.SharedPreferences prefs = MobileProfile.prefs(activity);
+        boolean enabled = prefs.getBoolean("history_enabled", true);
+        new android.app.AlertDialog.Builder(activity).setTitle("Local history")
+                .setMessage("Save played videos and submitted searches for this profile on this phone. This does not change YouTube history or player resume points.")
+                .setPositiveButton(enabled ? "Pause history" : "Resume history", (d,w) ->
+                        prefs.edit().putBoolean("history_enabled", !enabled).apply())
+                .setNeutralButton("Clear…", (d,w) -> new android.app.AlertDialog.Builder(activity)
+                        .setTitle("Clear this profile’s local searches and viewing history?")
+                        .setPositiveButton("Clear", (a,b) -> {
+                            prefs.edit().remove("queries").remove("history").apply();
+                            refresh();
+                        }).setNegativeButton("Cancel", null).show())
+                .setNegativeButton("Cancel", null).show();
+    }
+
+    private void fillLocal(LinearLayout row, TextView hint, String key) {
+        List<Video> videos = MobileProfile.videos(activity, key);
+        hint.setText(videos.isEmpty() ? "Nothing here yet" : "On this phone");
+        for (int i = 0; i < Math.min(14, videos.size()); i++)
+            row.addView(previewCard(videos.get(i), false));
+    }
+
+    private void openLocal(String key) {
+        List<Video> videos = MobileProfile.videos(activity, key);
+        String[] names = new String[videos.size()];
+        for (int i=0; i<videos.size(); i++) names[i] = videos.get(i).getTitle();
+        android.app.AlertDialog.Builder dialog = new android.app.AlertDialog.Builder(activity)
+                .setTitle("history".equals(key) ? "Local history" : "Saved on this phone");
+        if (names.length == 0) dialog.setMessage("Nothing here yet");
+        else dialog.setItems(names, (d,i) -> navigation.openVideo(videos.get(i)));
+        dialog.setNegativeButton("Close", null).show();
+    }
+
     private void openAccountPicker() {
-        AccountSelectionPresenter.instance(activity).show(true);
+        java.util.List<Account> accounts = new java.util.ArrayList<>();
+        java.util.List<Account> linked = YouTubeServiceManager.instance().getSignInService().getAccounts();
+        if (linked != null) accounts.addAll(linked);
+        java.util.ArrayList<String> names = new java.util.ArrayList<>();
+        names.add("Local profile  ·  This phone");
+        int selected = 0;
+        for (Account a : accounts) {
+            names.add(a.getName() + (TextUtils.isEmpty(a.getEmail()) ? "" : "\n" + a.getEmail()));
+            if (a.isSelected()) selected = names.size() - 1;
+        }
+        names.add("Link a YouTube account…");
+        new android.app.AlertDialog.Builder(activity).setTitle("Choose a profile")
+                .setSingleChoiceItems(names.toArray(new String[0]), selected, (dialog, which) -> {
+                    dialog.dismiss();
+                    if (which == accounts.size()+1) {
+                        com.liskovsoft.smartyoutubetv2.common.app.presenters.YTSignInPresenter.instance(activity).start();
+                    } else {
+                        AccountSelectionPresenter.instance(activity).selectAccount(which == 0 ? null : accounts.get(which - 1));
+                        updateAccount();
+                        refresh();
+                    }
+                }).setNegativeButton("Cancel", null).show();
     }
     private boolean openSection(String target) {
+        if (MediaServiceManager.instance().getSelectedAccount() == null) {
+            if ("history".equals(target)) { openLocal("history"); return true; }
+            if ("playlist".equals(target)) { openLocal("saved"); return true; }
+            if ("my videos".equals(target) || "notification".equals(target)) { openAccountPicker(); return true; }
+        }
         boolean opened = navigation.openSection(target);
         if (!opened) android.widget.Toast.makeText(activity,
                 "Section not available for this account", android.widget.Toast.LENGTH_SHORT).show();
