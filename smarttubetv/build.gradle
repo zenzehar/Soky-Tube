@@ -162,8 +162,8 @@ android {
         stmobile {
             // Independent install: never overwrites an existing SmartTube TV installation.
             applicationId "com.sokytube.mobile"
-            versionCode 2478
-            versionName "32.86-soky-v7.19-android-auto"
+            versionCode 2479
+            versionName "32.87-soky-v7.20-mobile-experience"
             targetSdkVersion project.properties.compileSdkVersion
             matchingFallbacks = ["stbeta"]
         }

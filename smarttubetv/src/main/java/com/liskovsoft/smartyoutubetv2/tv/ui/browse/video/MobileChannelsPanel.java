@@ -19,6 +19,7 @@ import android.widget.TextView;
 import androidx.leanback.widget.ObjectAdapter;
 import com.liskovsoft.smartyoutubetv2.common.app.models.data.Video;
 import com.liskovsoft.smartyoutubetv2.tv.ui.common.MobileUi;
+import com.liskovsoft.smartyoutubetv2.tv.ui.common.MobileAppearance;
 import com.liskovsoft.smartyoutubetv2.tv.ui.common.MobileVideoFeed;
 import java.util.ArrayList;
 import java.util.List;
@@ -40,18 +41,18 @@ final class MobileChannelsPanel extends LinearLayout {
         super(context);
         this.onChannel = onChannel;
         setOrientation(VERTICAL);
-        setBackgroundColor(Color.WHITE);
+        setBackgroundColor(MobileAppearance.background(getContext()));
         setPadding(0, 0, 0, 0);
         LinearLayout heading = new LinearLayout(context);
         heading.setPadding(dp(16), dp(12), dp(12), dp(8));
         heading.setGravity(Gravity.CENTER_VERTICAL);
-        selected = text("Channels", 17, Color.BLACK);
+        selected = text("Channels", 17, MobileAppearance.ink(getContext()));
         selected.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         selected.setSingleLine(true);
         selected.setEllipsize(TextUtils.TruncateAt.END);
         heading.addView(selected, new LayoutParams(0, dp(46), 1f));
         selected.setGravity(Gravity.CENTER_VERTICAL);
-        TextView all = text("Browse all  ›", 14, 0xFF333333);
+        TextView all = text("Browse all  ›", 14, MobileAppearance.muted(getContext()));
         all.setPadding(dp(10), 0, dp(10), 0);
         all.setGravity(Gravity.CENTER_VERTICAL);
         heading.addView(all);
@@ -111,23 +112,23 @@ final class MobileChannelsPanel extends LinearLayout {
             Video channel = channels.get(i);
             boolean active = TextUtils.equals(selectedId,
                     channel.channelId != null ? channel.channelId : channel.videoId);
-            TextView pill = text(channelName(channel), 13, active ? Color.WHITE : 0xFF222222);
+            TextView pill = text(channelName(channel), 13, active ? Color.WHITE : MobileAppearance.ink(getContext()));
             pill.setMaxWidth(dp(170));
             pill.setSingleLine(true);
             pill.setEllipsize(TextUtils.TruncateAt.END);
             pill.setGravity(Gravity.CENTER);
             pill.setPadding(dp(15), 0, dp(15), 0);
-            pill.setBackground(rounded(active ? 0xFF161616 : 0xFFF1F1F1));
+            pill.setBackground(rounded(active ? MobileAppearance.BRAND : MobileAppearance.surface(getContext())));
             LayoutParams lp = new LayoutParams(LayoutParams.WRAP_CONTENT, dp(42));
             lp.setMarginEnd(dp(8));
             chips.addView(pill, lp);
             pill.setOnClickListener(v -> choose(channel));
         }
         if (channels.size() > 18) {
-            TextView more = text("All channels…", 13, 0xFF161616);
+            TextView more = text("All channels…", 13, MobileAppearance.ink(getContext()));
             more.setGravity(Gravity.CENTER);
             more.setPadding(dp(14), 0, dp(14), 0);
-            more.setBackground(rounded(0xFFE6E6E6));
+            more.setBackground(rounded(MobileAppearance.surface(getContext())));
             chips.addView(more, new LayoutParams(LayoutParams.WRAP_CONTENT, dp(42)));
             more.setOnClickListener(v -> showAllChannels());
         }

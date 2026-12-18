@@ -32,6 +32,7 @@ import com.liskovsoft.smartyoutubetv2.common.app.models.search.SearchTagsProvide
 import com.liskovsoft.smartyoutubetv2.common.app.models.search.vineyard.Tag;
 import com.liskovsoft.smartyoutubetv2.tv.R;
 import com.liskovsoft.smartyoutubetv2.tv.ui.common.MobileUi;
+import com.liskovsoft.smartyoutubetv2.tv.ui.common.MobileAppearance;
 import com.liskovsoft.smartyoutubetv2.tv.ui.common.MobileVideoFeed;
 
 import java.util.ArrayList;
@@ -52,6 +53,7 @@ final class MobileSearchPanel {
     private final MobileVideoFeed results;
     private final EditText input;
     private final TextView clear;
+    private final TextView clearRecent;
     private final SuggestAdapter adapter = new SuggestAdapter();
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Actions actions;
@@ -64,7 +66,7 @@ final class MobileSearchPanel {
         this.context = context;
         this.actions = actions;
         root = new LinearLayout(context);
-        root.setBackgroundColor(Color.WHITE);
+        root.setBackgroundColor(MobileAppearance.background(context));
         root.setOrientation(LinearLayout.VERTICAL);
 
         LinearLayout header = new LinearLayout(context);
@@ -72,7 +74,7 @@ final class MobileSearchPanel {
         header.setGravity(Gravity.CENTER_VERTICAL);
         ImageButton back = new ImageButton(context);
         back.setImageResource(R.drawable.mobile_ic_back);
-        back.setColorFilter(Color.BLACK);
+        back.setColorFilter(MobileAppearance.ink(context));
         back.setPadding(dp(12), dp(12), dp(12), dp(12));
         back.setBackgroundColor(Color.TRANSPARENT);
         back.setContentDescription("Back");
@@ -81,12 +83,12 @@ final class MobileSearchPanel {
 
         LinearLayout inputContainer = new LinearLayout(context);
         inputContainer.setGravity(Gravity.CENTER_VERTICAL);
-        inputContainer.setBackground(rounded(0xFFF1F1F1, 26));
+        inputContainer.setBackground(rounded(MobileAppearance.surface(context), 26));
         input = new EditText(context);
         input.setSingleLine(true);
         input.setTextSize(16);
-        input.setTextColor(0xFF171717);
-        input.setHintTextColor(0xFF777777);
+        input.setTextColor(MobileAppearance.ink(context));
+        input.setHintTextColor(MobileAppearance.muted(context));
         input.setHint("Search");
         input.setPadding(dp(18), 0, dp(4), 0);
         input.setBackgroundColor(Color.TRANSPARENT);
@@ -97,7 +99,7 @@ final class MobileSearchPanel {
         clear = new TextView(context);
         clear.setText("\u00D7");
         clear.setTextSize(30);
-        clear.setTextColor(0xFF333333);
+        clear.setTextColor(MobileAppearance.ink(context));
         clear.setGravity(Gravity.CENTER);
         clear.setContentDescription("Clear query");
         clear.setOnClickListener(v -> input.setText(""));
@@ -105,9 +107,28 @@ final class MobileSearchPanel {
         header.addView(inputContainer, new LinearLayout.LayoutParams(0, dp(48), 1f));
         root.addView(header);
 
+        clearRecent = new TextView(context);
+        clearRecent.setText("Clear recent searches");
+        clearRecent.setTextColor(MobileAppearance.accent(context));
+        clearRecent.setTextSize(13);
+        clearRecent.setGravity(Gravity.CENTER_VERTICAL | Gravity.END);
+        clearRecent.setPadding(dp(12), 0, dp(18), 0);
+        clearRecent.setBackground(MobileAppearance.ripple(context, MobileAppearance.background(context), 12));
+        clearRecent.setVisibility(View.GONE);
+        clearRecent.setOnClickListener(v -> new android.app.AlertDialog.Builder(context)
+                .setTitle("Clear recent searches?")
+                .setMessage("This removes searches saved locally in Soky Tube on this device.")
+                .setPositiveButton("Clear", (dialog, which) -> {
+                    context.getSharedPreferences("mobile_search_history", Context.MODE_PRIVATE)
+                            .edit().remove("queries").apply();
+                    requestSuggestions(input.getText().toString());
+                }).setNegativeButton("Cancel", null).show());
+        root.addView(clearRecent, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(48)));
+
         suggestions = new RecyclerView(context);
         suggestions.setLayoutManager(new LinearLayoutManager(context));
-        suggestions.setBackgroundColor(Color.WHITE);
+        suggestions.setBackgroundColor(MobileAppearance.background(context));
         suggestions.setAdapter(adapter);
         suggestions.setItemAnimator(null);
         root.addView(suggestions, new LinearLayout.LayoutParams(
@@ -139,6 +160,7 @@ final class MobileSearchPanel {
             return false;
         });
         clear.setVisibility(View.GONE);
+        requestSuggestions("");
     }
 
     private int dp(float value) { return MobileUi.dp(context, value); }
@@ -168,6 +190,7 @@ final class MobileSearchPanel {
     void submit(String value) {
         String query = value != null ? value.trim() : "";
         if (query.length() == 0) return;
+        rememberQuery(query);
         if (!query.equals(input.getText().toString())) input.setText(query);
         input.setSelection(input.length());
         generation++;
@@ -193,6 +216,7 @@ final class MobileSearchPanel {
 
     private void showCurrentMode() {
         suggestions.setVisibility(showingResults ? View.GONE : View.VISIBLE);
+        if (showingResults) clearRecent.setVisibility(View.GONE);
         results.getView().setVisibility(showingResults ? View.VISIBLE : View.GONE);
     }
 
@@ -200,24 +224,56 @@ final class MobileSearchPanel {
         generation++;
         final int request = generation;
         if (delayedSearch != null) handler.removeCallbacks(delayedSearch);
-        if (provider == null || query == null || query.trim().length() == 0) {
-            adapter.setSuggestions(new ArrayList<>());
-            return;
-        }
+        final ArrayList<String> local = recentQueries(query);
+        clearRecent.setVisibility(!local.isEmpty() && (query == null || query.trim().isEmpty())
+                ? View.VISIBLE : View.GONE);
+        adapter.setSuggestions(local);
+        if (provider == null || query == null || query.trim().isEmpty()) return;
         delayedSearch = () -> provider.search(query, found -> handler.post(() -> {
             if (request != generation || showingResults) return;
-            ArrayList<String> values = new ArrayList<>();
+            ArrayList<String> values = new ArrayList<>(local);
             if (found != null) {
                 for (Tag item : found) {
                     if (item != null && item.tag != null && !item.tag.trim().isEmpty()) {
-                        values.add(item.tag);
                         if (values.size() >= 15) break;
+                        boolean duplicate = false;
+                        for (String value : values) if (value.equalsIgnoreCase(item.tag)) { duplicate = true; break; }
+                        if (!duplicate) values.add(item.tag);
                     }
                 }
             }
             adapter.setSuggestions(values);
         }));
         handler.postDelayed(delayedSearch, 220);
+    }
+
+    // Only searches explicitly submitted in this app are saved. No audio,
+    // remote account history or typed partial queries are stored.
+    private ArrayList<String> recentQueries(String filter) {
+        ArrayList<String> output = new ArrayList<>();
+        String needle = filter == null ? "" : filter.trim().toLowerCase(java.util.Locale.ROOT);
+        try {
+            org.json.JSONArray array = new org.json.JSONArray(context
+                    .getSharedPreferences("mobile_search_history", Context.MODE_PRIVATE)
+                    .getString("queries", "[]"));
+            for (int i = 0; i < array.length() && output.size() < 15; i++) {
+                String item = array.optString(i, "").trim();
+                if (!item.isEmpty() && item.toLowerCase(java.util.Locale.ROOT).contains(needle))
+                    output.add(item);
+            }
+        } catch (org.json.JSONException ignored) {}
+        return output;
+    }
+
+    private void rememberQuery(String query) {
+        if (query.length() > 250) return;
+        org.json.JSONArray updated = new org.json.JSONArray();
+        updated.put(query);
+        for (String existing : recentQueries("")) {
+            if (!query.equalsIgnoreCase(existing) && updated.length() < 15) updated.put(existing);
+        }
+        context.getSharedPreferences("mobile_search_history", Context.MODE_PRIVATE)
+                .edit().putString("queries", updated.toString()).apply();
     }
 
     private final class SuggestAdapter extends RecyclerView.Adapter<SuggestHolder> {
@@ -229,14 +285,15 @@ final class MobileSearchPanel {
         @NonNull @Override public SuggestHolder onCreateViewHolder(@NonNull ViewGroup parent, int viewType) {
             LinearLayout row = new LinearLayout(context);
             row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setBackground(MobileAppearance.ripple(context, MobileAppearance.background(context), 12));
             row.setPadding(dp(14), 0, dp(10), 0);
             ImageView glass = new ImageView(context);
             glass.setImageResource(R.drawable.mobile_ic_search);
-            glass.setColorFilter(Color.BLACK);
+            glass.setColorFilter(MobileAppearance.ink(context));
             row.addView(glass, new LinearLayout.LayoutParams(dp(25), dp(25)));
 
             TextView label = new TextView(context);
-            label.setTextColor(0xFF161616);
+            label.setTextColor(MobileAppearance.ink(context));
             label.setTextSize(16);
             label.setMaxLines(2);
             label.setEllipsize(android.text.TextUtils.TruncateAt.END);
@@ -248,7 +305,7 @@ final class MobileSearchPanel {
             fill.setText("\u2197");
             fill.setGravity(Gravity.CENTER);
             fill.setTextSize(27);
-            fill.setTextColor(0xFF333333);
+            fill.setTextColor(MobileAppearance.ink(context));
             fill.setContentDescription("Copy suggestion into search field");
             row.addView(fill, new LinearLayout.LayoutParams(dp(52), dp(54)));
             return new SuggestHolder(row, label, fill);

@@ -28,6 +28,7 @@ import android.text.TextUtils;
 import com.liskovsoft.smartyoutubetv2.tv.R;
 import com.liskovsoft.smartyoutubetv2.tv.ui.common.LeanbackActivity;
 import com.liskovsoft.smartyoutubetv2.tv.ui.common.MobileUi;
+import com.liskovsoft.smartyoutubetv2.tv.ui.common.MobileAppearance;
 import com.liskovsoft.smartyoutubetv2.tv.ui.common.MobileSystemBars;
 import com.liskovsoft.smartyoutubetv2.tv.ui.main.MainApplication;
 
@@ -102,11 +103,12 @@ public class BrowseActivity extends LeanbackActivity {
         FrameLayout content = findViewById(android.R.id.content);
         mMobileMain = findViewById(R.id.main_frame);
         if (content == null || mMobileMain == null) return;
+        content.setBackgroundColor(MobileAppearance.background(this));
 
         mMobileToolbar = new LinearLayout(this);
         mMobileToolbar.setOrientation(LinearLayout.HORIZONTAL);
         mMobileToolbar.setGravity(Gravity.CENTER_VERTICAL);
-        mMobileToolbar.setBackgroundColor(Color.WHITE);
+        mMobileToolbar.setBackgroundColor(MobileAppearance.background(this));
         mMobileToolbar.setPadding(dp(8), 0, dp(8), 0);
 
         ImageButton menuButton = icon(R.drawable.mobile_ic_menu, "Open sections");
@@ -119,7 +121,7 @@ public class BrowseActivity extends LeanbackActivity {
         brandSymbol.setTextSize(16);
         brandSymbol.setGravity(Gravity.CENTER);
         GradientDrawable red = new GradientDrawable();
-        red.setColor(0xFFFF173B);
+        red.setColor(MobileAppearance.BRAND);
         red.setCornerRadius(dp(7));
         brandSymbol.setBackground(red);
         mMobileToolbar.addView(brandSymbol, new LinearLayout.LayoutParams(dp(35), dp(25)));
@@ -127,7 +129,7 @@ public class BrowseActivity extends LeanbackActivity {
 
         mMobileTitle = new TextView(this);
         mMobileTitle.setText("Soky Tube");
-        mMobileTitle.setTextColor(0xFF171717);
+        mMobileTitle.setTextColor(MobileAppearance.ink(this));
         mMobileTitle.setTextSize(20);
         mMobileTitle.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         mMobileTitle.setSingleLine(true);
@@ -143,7 +145,7 @@ public class BrowseActivity extends LeanbackActivity {
 
         mMobileBottomBar = new LinearLayout(this);
         mMobileBottomBar.setGravity(Gravity.CENTER);
-        mMobileBottomBar.setBackgroundColor(Color.WHITE);
+        mMobileBottomBar.setBackgroundColor(MobileAppearance.background(this));
         mMobileBottomBar.setOrientation(LinearLayout.HORIZONTAL);
         mMobileBottomBar.setElevation(dp(4));
         addTab(R.drawable.mobile_ic_home, "Home", v -> selectHome());
@@ -204,8 +206,8 @@ public class BrowseActivity extends LeanbackActivity {
         button.setImageResource(drawable);
         button.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
         button.setPadding(dp(12), dp(12), dp(12), dp(12));
-        button.setColorFilter(0xFF202124);
-        button.setBackgroundColor(Color.TRANSPARENT);
+        button.setColorFilter(MobileAppearance.ink(this));
+        button.setBackground(MobileAppearance.ripple(this, Color.TRANSPARENT, 24));
         button.setContentDescription(description);
         return button;
     }
@@ -235,12 +237,12 @@ public class BrowseActivity extends LeanbackActivity {
         } else {
             ImageView iconView = new ImageView(this);
             iconView.setImageResource(image);
-            iconView.setColorFilter(0xFF202124);
+            iconView.setColorFilter(MobileAppearance.ink(this));
             column.addView(iconView, new LinearLayout.LayoutParams(dp(26), dp(26)));
         }
         TextView label = new TextView(this);
         label.setText(title);
-        label.setTextColor(0xFF202124);
+        label.setTextColor(MobileAppearance.ink(this));
         label.setTextSize(11);
         label.setGravity(Gravity.CENTER);
         column.addView(label);
@@ -248,6 +250,7 @@ public class BrowseActivity extends LeanbackActivity {
             handler.onClick(v);
             highlightMobileTab(column);
         });
+        column.setBackground(MobileAppearance.ripple(this, Color.TRANSPARENT, 14));
         column.setContentDescription(title);
         column.setFocusable(true);
         mMobileBottomBar.addView(column,
@@ -263,7 +266,8 @@ public class BrowseActivity extends LeanbackActivity {
             boolean active = view == selected;
             View tabIcon = tab.getChildAt(0);
             TextView tabText = (TextView) tab.getChildAt(1);
-            int ink = active ? 0xFF111111 : 0xFF707070;
+            int ink = active ? MobileAppearance.accent(this) : MobileAppearance.muted(this);
+            tab.setSelected(active);
             if (tabIcon instanceof ImageView)
                 ((ImageView) tabIcon).setColorFilter(ink);
             tabText.setTextColor(ink);

@@ -20,6 +20,7 @@ import com.liskovsoft.mediaserviceinterfaces.data.CommentGroup;
 import com.liskovsoft.mediaserviceinterfaces.data.CommentItem;
 import com.liskovsoft.smartyoutubetv2.common.app.models.playback.ui.CommentsReceiver;
 import com.liskovsoft.smartyoutubetv2.tv.ui.common.MobileUi;
+import com.liskovsoft.smartyoutubetv2.tv.ui.common.MobileAppearance;
 import java.util.List;
 
 /** Responsive YouTube-like comments and replies bottom sheet.
@@ -52,7 +53,7 @@ final class MobileCommentsSheet {
         LinearLayout sheet = new LinearLayout(activity);
         sheet.setOrientation(LinearLayout.VERTICAL);
         GradientDrawable background = new GradientDrawable();
-        background.setColor(0xFFFFFFFF);
+        background.setColor(MobileAppearance.background(activity));
         float radius = dp(20);
         background.setCornerRadii(new float[]{radius,radius,radius,radius,0,0,0,0});
         sheet.setBackground(background);
@@ -62,12 +63,12 @@ final class MobileCommentsSheet {
         toolbar.setGravity(Gravity.CENTER_VERTICAL);
         sheet.addView(toolbar, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,dp(52)));
-        TextView heading = label(title == null ? "Comments" : title,18,0xFF151515,true);
+        TextView heading = label(title == null ? "Comments" : title,18,MobileAppearance.ink(activity),true);
         LinearLayout.LayoutParams headingLp = new LinearLayout.LayoutParams(
                 0,ViewGroup.LayoutParams.WRAP_CONTENT,1f);
         headingLp.setMargins(dp(10),0,0,0);
         toolbar.addView(heading,headingLp);
-        TextView close = label("×",30,0xFF222222,false);
+        TextView close = label("×",30,MobileAppearance.ink(activity),false);
         close.setGravity(Gravity.CENTER);
         close.setContentDescription("Close comments");
         toolbar.addView(close,new LinearLayout.LayoutParams(dp(48),dp(48)));
@@ -83,7 +84,7 @@ final class MobileCommentsSheet {
         comments.setOrientation(LinearLayout.VERTICAL);
         scroll.addView(comments,new ScrollView.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.WRAP_CONTENT));
-        status = label("Loading comments…",14,0xFF777777,false);
+        status = label("Loading comments…",14,MobileAppearance.muted(activity),false);
         status.setPadding(dp(8),dp(15),dp(8),dp(16));
         comments.addView(status);
 
@@ -232,17 +233,17 @@ final class MobileCommentsSheet {
         String date = item.getPublishedDate();
         TextView by = label((author == null ? "YouTube" : author) +
                 (date == null || date.isEmpty() ? "" : " · " + date),
-                13,0xFF555555,true);
+                13,MobileAppearance.muted(activity),true);
         by.setMaxLines(2);
         content.addView(by);
         TextView body = label(item.getMessage()==null ? "" : item.getMessage(),
-                14,0xFF202020,false);
+                14,MobileAppearance.ink(activity),false);
         body.setAutoLinkMask(Linkify.WEB_URLS);
         body.setPadding(0,dp(4),0,dp(6));
         content.addView(body);
         String likes = item.getLikeCount();
         if (likes != null && !likes.isEmpty()) {
-            TextView like = label("👍  "+ likes,13,0xFF646464,false);
+            TextView like = label("👍  "+ likes,13,MobileAppearance.muted(activity),false);
             like.setPadding(0,dp(7),0,dp(7));
             like.setContentDescription("Like comment");
             content.addView(like);
@@ -252,7 +253,7 @@ final class MobileCommentsSheet {
             String replyCount = item.getReplyCount();
             TextView replies = label(replyCount == null || replyCount.isEmpty()
                     ? "View replies  ›" : "View " + replyCount + " replies  ›",
-                    14,0xFF1767B2,true);
+                    14,MobileAppearance.accent(activity),true);
             replies.setPadding(0,dp(8),0,dp(7));
             content.addView(replies);
             replies.setOnClickListener(v -> receiver.onCommentClicked(item));

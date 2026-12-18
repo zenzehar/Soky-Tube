@@ -15,6 +15,7 @@ import com.liskovsoft.smartyoutubetv2.common.app.presenters.BrowsePresenter;
 import com.liskovsoft.smartyoutubetv2.tv.ui.common.MobileDiscoveryMixer;
 import com.liskovsoft.smartyoutubetv2.tv.ui.common.MobileDiscoveryRefreshPolicy;
 import com.liskovsoft.smartyoutubetv2.tv.ui.common.MobileUi;
+import com.liskovsoft.smartyoutubetv2.tv.ui.common.MobileAppearance;
 import com.liskovsoft.smartyoutubetv2.tv.ui.common.MobileVideoFeed;
 
 import java.util.ArrayList;
@@ -61,10 +62,10 @@ final class MobileDiscoveryFeed {
         this.activity = activity;
         root = new LinearLayout(activity);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackgroundColor(Color.WHITE);
+        root.setBackgroundColor(MobileAppearance.background(activity));
         hint = new TextView(activity);
         hint.setText("Your interests, subscriptions and more. Pull down from the top for a new mix.");
-        hint.setTextColor(0xFF616161);
+        hint.setTextColor(MobileAppearance.muted(activity));
         hint.setTextSize(12);
         hint.setPadding(dp(16), dp(10), dp(16), dp(9));
         root.addView(hint, new LinearLayout.LayoutParams(

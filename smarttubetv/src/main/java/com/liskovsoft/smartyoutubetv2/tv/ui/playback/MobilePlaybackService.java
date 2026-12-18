@@ -224,6 +224,12 @@ public final class MobilePlaybackService extends MediaBrowserServiceCompat {
         }
     }
 
+    /** Sleep timer talks to the existing owner, including Android Auto audio.
+     * Do not create a new session or bring a phone Activity to the foreground. */
+    static void pauseForSleepTimer() {
+        if (sharedSession != null) sharedSession.getController().getTransportControls().pause();
+    }
+
     public static void refresh() {
         if (activeService != null) {
             activeService.refreshNotification();
@@ -237,6 +243,7 @@ public final class MobilePlaybackService extends MediaBrowserServiceCompat {
      * after Android removes its PiP window. This is NOT used for background audio.
      */
     public static void stop(Context context) {
+        MobileSleepTimer.cancel();
         explicitAudioOnly = false;
         floatingPlaybackExpected = false;
         if (activeService != null) {

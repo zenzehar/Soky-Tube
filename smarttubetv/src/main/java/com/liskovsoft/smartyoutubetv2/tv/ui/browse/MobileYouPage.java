@@ -29,6 +29,7 @@ import com.liskovsoft.smartyoutubetv2.common.app.presenters.YTSignInPresenter;
 import com.liskovsoft.smartyoutubetv2.common.misc.MediaServiceManager;
 import com.liskovsoft.smartyoutubetv2.tv.R;
 import com.liskovsoft.smartyoutubetv2.tv.ui.common.MobileUi;
+import com.liskovsoft.smartyoutubetv2.tv.ui.common.MobileAppearance;
 import com.liskovsoft.youtubeapi.service.YouTubeServiceManager;
 
 import java.util.ArrayList;
@@ -75,7 +76,7 @@ final class MobileYouPage {
         this.activity = activity;
         this.navigation = navigation;
         root = new FrameLayout(activity);
-        root.setBackgroundColor(Color.WHITE);
+        root.setBackgroundColor(MobileAppearance.background(activity));
         root.setVisibility(View.GONE);
         scroll = new ScrollView(activity);
         scroll.setFillViewport(true);
@@ -83,11 +84,11 @@ final class MobileYouPage {
         page = new LinearLayout(activity);
         page.setOrientation(LinearLayout.VERTICAL);
         page.setPadding(dp(16), dp(5), dp(16), dp(26));
-        page.setBackgroundColor(Color.WHITE);
+        page.setBackgroundColor(MobileAppearance.background(activity));
         scroll.addView(page, new ScrollView.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         refresher = new SwipeRefreshLayout(activity);
-        refresher.setColorSchemeColors(0xFFFF173B, 0xFF222222);
+        refresher.setColorSchemeColors(MobileAppearance.accent(activity));
         refresher.addView(scroll);
         refresher.setOnChildScrollUpCallback((parent, child) -> scroll.canScrollVertically(-1));
         refresher.setOnRefreshListener(this::refresh);
@@ -125,11 +126,11 @@ final class MobileYouPage {
         LinearLayout.LayoutParams labelsParams = new LinearLayout.LayoutParams(0, -2, 1f);
         labelsParams.leftMargin = dp(15);
         identity.addView(identityLabels, labelsParams);
-        accountName = text("Not signed in", 24, Color.BLACK, true);
+        accountName = text("Not signed in", 24, MobileAppearance.ink(activity), true);
         accountName.setSingleLine(true);
         accountName.setEllipsize(TextUtils.TruncateAt.END);
         identityLabels.addView(accountName);
-        accountDetails = text("Sign in to view your account  ›", 13, 0xFF555555, false);
+        accountDetails = text("Sign in to view your account  ›", 13, MobileAppearance.muted(activity), false);
         accountDetails.setMaxLines(2);
         LinearLayout.LayoutParams small = new LinearLayout.LayoutParams(-1, -2);
         small.topMargin = dp(3);
@@ -141,6 +142,7 @@ final class MobileYouPage {
         LinearLayout chips = new LinearLayout(activity);
         chips.setGravity(Gravity.CENTER_VERTICAL);
         chipScroller.addView(chips);
+        addChip(chips, "Appearance", this::chooseAppearance);
         addChip(chips, "Switch account", this::openAccountPicker);
         addChip(chips, "Google Account", () -> browser("https://myaccount.google.com/"));
         addChip(chips, "Use without account", () -> new android.app.AlertDialog.Builder(activity)
@@ -173,7 +175,7 @@ final class MobileYouPage {
         separator();
 
         TextView note = text("Your videos, history and playlists are loaded from the connected account. Some YouTube-specific account features are not supported by Soky Tube.",
-                12, 0xFF777777, false);
+                12, MobileAppearance.muted(activity), false);
         note.setPadding(0, dp(15), dp(8), dp(8));
         page.addView(note);
 
@@ -216,6 +218,21 @@ final class MobileYouPage {
     void destroy() {
         hide();
         MediaServiceManager.instance().removeAccountListener(accountListener);
+    }
+
+    private void chooseAppearance() {
+        int selected = MobileAppearance.mode(activity);
+        new android.app.AlertDialog.Builder(activity)
+                .setTitle("Appearance")
+                .setSingleChoiceItems(new String[]{"Light", "Dark", "AMOLED black", "Follow system"},
+                        selected, (dialog, which) -> {
+                            dialog.dismiss();
+                            if (which != selected) {
+                                MobileAppearance.choose(activity, which);
+                                activity.recreate();
+                            }
+                        })
+                .setNegativeButton("Cancel", null).show();
     }
 
     private void updateAccount() {
@@ -309,7 +326,7 @@ final class MobileYouPage {
         FrameLayout thumbnail = new FrameLayout(activity);
         ImageView image = new ImageView(activity);
         image.setScaleType(ImageView.ScaleType.CENTER_CROP);
-        image.setBackgroundColor(0xFFF0F0F0);
+        image.setBackgroundColor(MobileAppearance.surface(activity));
         thumbnail.addView(image, new FrameLayout.LayoutParams(-1, -1));
         Glide.with(image).load(video.getCardImageUrl()).centerCrop().into(image);
         if (playlist) {
@@ -333,7 +350,7 @@ final class MobileYouPage {
         }
         card.addView(thumbnail, new LinearLayout.LayoutParams(-1, dp(93)));
         TextView title = text(video.getTitle() != null ? video.getTitle() : "Untitled",
-                13, Color.BLACK, false);
+                13, MobileAppearance.ink(activity), false);
         title.setMaxLines(2);
         title.setEllipsize(TextUtils.TruncateAt.END);
         LinearLayout.LayoutParams titleParams = new LinearLayout.LayoutParams(-1, dp(43));
@@ -342,7 +359,7 @@ final class MobileYouPage {
         String subtitle = video.getAuthor();
         if (playlist && video.getSecondTitle() != null)
             subtitle = video.getSecondTitle().toString();
-        TextView meta = text(subtitle != null ? subtitle : "", 12, 0xFF777777, false);
+        TextView meta = text(subtitle != null ? subtitle : "", 12, MobileAppearance.muted(activity), false);
         meta.setSingleLine(true);
         meta.setEllipsize(TextUtils.TruncateAt.END);
         card.addView(meta);
@@ -358,17 +375,17 @@ final class MobileYouPage {
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, dp(59));
         params.topMargin = dp(14);
         parent.addView(bar, params);
-        TextView title = text(heading + "  ›", 20, Color.BLACK, true);
+        TextView title = text(heading + "  ›", 20, MobileAppearance.ink(activity), true);
         bar.addView(title, new LinearLayout.LayoutParams(0, -2, 1f));
         title.setOnClickListener(v -> action.run());
         if (addButton) {
-            TextView plus = text("+", 32, Color.BLACK, false);
+            TextView plus = text("+", 32, MobileAppearance.ink(activity), false);
             plus.setGravity(Gravity.CENTER);
             bar.addView(plus, new LinearLayout.LayoutParams(dp(44), dp(44)));
             // Opens the real playlists section; no fake creation controls.
             plus.setOnClickListener(v -> action.run());
         }
-        TextView hint = text("", 12, 0xFF777777, false);
+        TextView hint = text("", 12, MobileAppearance.muted(activity), false);
         parent.addView(hint, new LinearLayout.LayoutParams(-1, -2));
         return hint;
     }
@@ -388,18 +405,18 @@ final class MobileYouPage {
         button.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
         button.setPadding(dp(11), dp(11), dp(11), dp(11));
         button.setBackgroundColor(Color.TRANSPARENT);
-        button.setColorFilter(Color.BLACK);
+        button.setColorFilter(MobileAppearance.ink(activity));
         button.setContentDescription(label);
         parent.addView(button, new LinearLayout.LayoutParams(dp(49), dp(49)));
         button.setOnClickListener(v -> action.run());
     }
 
     private void addChip(LinearLayout parent, String label, Runnable action) {
-        TextView chip = text(label, 13, Color.BLACK, false);
+        TextView chip = text(label, 13, MobileAppearance.ink(activity), false);
         chip.setSingleLine(true);
         chip.setGravity(Gravity.CENTER);
         chip.setPadding(dp(14), 0, dp(14), 0);
-        chip.setBackground(round(0xFFF2F2F2, 36));
+        chip.setBackground(MobileAppearance.ripple(activity, MobileAppearance.surface(activity), 36));
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-2, dp(39));
         params.rightMargin = dp(8);
         parent.addView(chip, params);
@@ -411,10 +428,10 @@ final class MobileYouPage {
         row.setGravity(Gravity.CENTER_VERTICAL);
         ImageView image = new ImageView(activity);
         image.setImageResource(icon);
-        image.setColorFilter(Color.BLACK);
+        image.setColorFilter(MobileAppearance.ink(activity));
         image.setPadding(dp(7), dp(7), dp(7), dp(7));
         row.addView(image, new LinearLayout.LayoutParams(dp(37), dp(37)));
-        TextView name = text(label, 17, Color.BLACK, false);
+        TextView name = text(label, 17, MobileAppearance.ink(activity), false);
         LinearLayout.LayoutParams titleParams = new LinearLayout.LayoutParams(-1, -2);
         titleParams.leftMargin = dp(17);
         row.addView(name, titleParams);
@@ -423,7 +440,7 @@ final class MobileYouPage {
     }
     private void separator() {
         View line = new View(activity);
-        line.setBackgroundColor(0xFFEAEAEA);
+        line.setBackgroundColor(MobileAppearance.divider(activity));
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, dp(1));
         params.topMargin = dp(14);
         params.bottomMargin = dp(12);

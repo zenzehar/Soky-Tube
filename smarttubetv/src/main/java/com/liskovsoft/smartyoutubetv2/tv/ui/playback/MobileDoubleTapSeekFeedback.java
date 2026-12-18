@@ -9,7 +9,6 @@ import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.RectF;
-import android.os.SystemClock;
 import android.view.View;
 import android.view.animation.DecelerateInterpolator;
 
@@ -30,8 +29,7 @@ final class MobileDoubleTapSeekFeedback extends View {
     private final float scaledDensity;
     private ValueAnimator animator;
     private int direction = MobileDoubleTapSeekPolicy.FORWARD;
-    private int count = 1;
-    private long lastFeedbackAt;
+    private long seconds;
     private float phase;
 
     MobileDoubleTapSeekFeedback(Context context) {
@@ -58,12 +56,9 @@ final class MobileDoubleTapSeekFeedback extends View {
 
     private float dp(float number) { return number * density; }
 
-    void show(int side) {
-        long now = SystemClock.uptimeMillis();
-        if (direction == side && now - lastFeedbackAt < 900L) count++;
-        else count = 1;
+    void show(int side, long distanceMs) {
+        seconds = Math.round(distanceMs / 1000d);
         direction = side;
-        lastFeedbackAt = now;
         if (animator != null) animator.cancel();
         phase = 0f;
         setVisibility(VISIBLE);
@@ -135,7 +130,7 @@ final class MobileDoubleTapSeekFeedback extends View {
         }
         label.setAlpha((int) (255f * opacity));
         canvas.drawText(String.format(Locale.US, "%d seconds",
-                        count * (int) (MobileDoubleTapSeekPolicy.STEP_MS / 1000L)),
+                        seconds),
                 mid, centerY + arrowSize * 1.5f + dp(13f), label);
     }
 }

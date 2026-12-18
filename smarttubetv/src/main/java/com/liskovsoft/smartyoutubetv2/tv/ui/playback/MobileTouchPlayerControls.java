@@ -24,6 +24,9 @@ import android.graphics.drawable.GradientDrawable;
 import android.os.Handler;
 import android.os.Looper;
 import android.view.GestureDetector;
+import android.view.ScaleGestureDetector;
+import android.view.HapticFeedbackConstants;
+import android.app.AlertDialog;
 import android.view.animation.OvershootInterpolator;
 import android.view.Gravity;
 import android.view.MotionEvent;
@@ -74,11 +77,25 @@ final class MobileTouchPlayerControls {
     private boolean running = true;
     private Boolean lastMediaPlaying;
     private boolean draggingToPip;
+    private final MobilePlayerGesturePolicy seeks = new MobilePlayerGesturePolicy();
+    private boolean controlsLocked;
+    private boolean fullscreenMode;
+    private boolean multiTouch;
+    private boolean holdActive;
+    private boolean gestureCaptured;
+    private float speedBeforeHold = 1f;
+    private int zoomPercent = 100;
+    private float pinchZoom = 100;
+    private TextView gestureStatus;
+    private TextView unlockControls;
+    private final Runnable hideGestureStatus = () -> {
+        if (gestureStatus != null) gestureStatus.setVisibility(View.GONE);
+    };
     private boolean mOriginalAudioApplied;
     private long mAudioMetadataWaitingSince;
 
     private final Runnable dismiss = () -> {
-        if (!tracking && player.getPlayWhenReady()) setVisible(false);
+        if (!tracking && !holdActive && player.getPlayWhenReady()) setVisible(false);
     };
     private final Runnable progressTick = new Runnable() {
         @Override public void run() {
@@ -114,7 +131,10 @@ final class MobileTouchPlayerControls {
         // without requiring TV-style D-pad focus.
         int inset = dp(sizeDp >= 68 ? 15 : 11);
         icon.setPadding(inset, inset, inset, inset);
-        icon.setBackground(circle());
+        icon.setBackground(MobileUi.isHandheld(activity)
+                ? new android.graphics.drawable.RippleDrawable(
+                    ColorStateList.valueOf(0x38FFFFFF), circle(), null)
+                : circle());
         icon.setContentDescription(description);
         icon.setMinimumWidth(dp(48));
         icon.setMinimumHeight(dp(48));
@@ -149,25 +169,50 @@ final class MobileTouchPlayerControls {
             @Override public boolean onSingleTapConfirmed(MotionEvent event) {
                 // Do not toggle the transport controls on the FIRST tap of
                 // a double-tap seek. YouTube distinguishes the two gestures.
-                setVisible(!visible);
+                if (!controlsLocked && !gestureCaptured && !multiTouch) setVisible(!visible);
                 return true;
             }
             @Override public boolean onDoubleTap(MotionEvent event) {
                 long duration = player.getDurationMs();
                 int side = MobileDoubleTapSeekPolicy.direction(
                         event.getX(), root.getWidth());
-                long target = MobileDoubleTapSeekPolicy.target(
-                        player.getPositionMs(), duration, side);
+                if (controlsLocked || gestureCaptured || multiTouch || holdActive) return true;
+                long target = seeks.seek(player.getPositionMs(), duration, side,
+                        android.os.SystemClock.uptimeMillis());
                 if (target >= 0L) {
                     player.setPositionMs(target);
-                    seekFeedback.show(side);
+                    seekFeedback.show(side, seeks.distance());
                     // Keep existing controls hidden when they were hidden.
                     // Only the directional seek vignette appears at the edge.
                     scheduleDismiss();
                 }
                 return true;
             }
+            @Override public void onLongPress(MotionEvent event) {
+                if (controlsLocked || multiTouch || !MobilePlayerGesturePolicy.canHold(
+                        player.getSpeed(), player.getPlayWhenReady(), gestureCaptured || draggingToPip)) return;
+                speedBeforeHold = player.getSpeed();
+                holdActive = true;
+                player.setSpeed(2f);
+                root.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
+                showGestureStatus("2×  •  Release to restore", false);
+            }
         });
+        ScaleGestureDetector pinch = new ScaleGestureDetector(activity,
+                new ScaleGestureDetector.SimpleOnScaleGestureListener() {
+            @Override public boolean onScaleBegin(ScaleGestureDetector detector) {
+                pinchZoom = zoomPercent;
+                return !controlsLocked;
+            }
+            @Override public boolean onScale(ScaleGestureDetector detector) {
+                pinchZoom = Math.max(100f, Math.min(200f, pinchZoom * detector.getScaleFactor()));
+                int percent = MobilePlayerGesturePolicy.clampZoom(pinchZoom);
+                if (percent != zoomPercent) applyZoom(percent);
+                showGestureStatus(percent + "% zoom", true);
+                return true;
+            }
+        });
+        pinch.setQuickScaleEnabled(false);
         root.setOnTouchListener(new View.OnTouchListener() {
             float downY, downX, pivotX, pivotY;
             float targetDx, targetDy, targetScale;
@@ -189,7 +234,12 @@ final class MobileTouchPlayerControls {
             }
             @Override public boolean onTouch(View view, MotionEvent event) {
                 int action = event.getActionMasked();
+                if (controlsLocked) return true;
                 if (action == MotionEvent.ACTION_DOWN) {
+                    multiTouch = false;
+                    gestureCaptured = false;
+                    finishHold();
+                    pinch.onTouchEvent(event);
                     clearVelocity();
                     velocity = VelocityTracker.obtain();
                     addScreenMovement(event);
@@ -217,6 +267,31 @@ final class MobileTouchPlayerControls {
                             (pivotY - videoContainer.getHeight() / 2f);
                     return gestures.onTouchEvent(event);
                 }
+                if (action == MotionEvent.ACTION_POINTER_DOWN) {
+                    multiTouch = true;
+                    gestureCaptured = true;
+                    finishHold();
+                    cancelGesture(gestures, event);
+                    if (draggingToPip) clearTransitionTransformImmediately();
+                    draggingToPip = false;
+                    clearVelocity();
+                }
+                pinch.onTouchEvent(event);
+                if (multiTouch) {
+                    if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+                        multiTouch = false;
+                        clearVelocity();
+                    }
+                    return true;
+                }
+                if (holdActive) {
+                    if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+                        finishHold();
+                        cancelGesture(gestures, event);
+                        clearVelocity();
+                    }
+                    return true;
+                }
                 addScreenMovement(event);
                 float dragY = Math.max(0f, event.getRawY() - downY);
                 float dragX = event.getRawX() - downX;
@@ -224,6 +299,8 @@ final class MobileTouchPlayerControls {
                     if (!draggingToPip && dragY > dp(12) &&
                             dragY > Math.abs(dragX) * 1.25f) {
                         draggingToPip = true;
+                        gestureCaptured = true;
+                        cancelGesture(gestures, event);
                         liftVideoAboveWatchPage();
                     }
                     if (draggingToPip) {
@@ -249,10 +326,19 @@ final class MobileTouchPlayerControls {
                     }
                     clearVelocity();
                     float density = activity.getResources().getDisplayMetrics().density;
+                    if (!draggingToPip && !fullscreenMode && action == MotionEvent.ACTION_UP &&
+                            MobilePlayerGesturePolicy.isSwipeUp(dragX, event.getRawY() - downY, density)) {
+                        gestureCaptured = true;
+                        cancelGesture(gestures, event);
+                        activity.toggleMobileFullscreen();
+                        return true;
+                    }
                     boolean complete = action == MotionEvent.ACTION_UP &&
                             MobilePipDragMath.shouldMinimize(dragY, speedY, density);
                     boolean captured = draggingToPip;
                     if (!captured && complete) {
+                        gestureCaptured = true;
+                        cancelGesture(gestures, event);
                         captured = true;
                         liftVideoAboveWatchPage();
                     }
@@ -409,10 +495,75 @@ final class MobileTouchPlayerControls {
         root.addView(seekFeedback, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
+        gestureStatus = new TextView(activity);
+        gestureStatus.setTextColor(Color.WHITE);
+        gestureStatus.setTextSize(14);
+        gestureStatus.setGravity(Gravity.CENTER);
+        gestureStatus.setPadding(dp(14),dp(8),dp(14),dp(8));
+        gestureStatus.setBackground(circle());
+        FrameLayout.LayoutParams statusParams = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.TOP | Gravity.CENTER_HORIZONTAL);
+        statusParams.topMargin = dp(8);
+        root.addView(gestureStatus, statusParams);
+        gestureStatus.setVisibility(View.GONE);
+
+        unlockControls = new TextView(activity);
+        unlockControls.setText("Unlock controls");
+        unlockControls.setContentDescription("Unlock player touch controls");
+        unlockControls.setTextColor(Color.WHITE);
+        unlockControls.setTextSize(14);
+        unlockControls.setGravity(Gravity.CENTER);
+        unlockControls.setPadding(dp(16), 0, dp(16), 0);
+        unlockControls.setBackground(circle());
+        FrameLayout.LayoutParams unlockParams = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, dp(48), Gravity.TOP | Gravity.CENTER_HORIZONTAL);
+        unlockParams.topMargin = dp(8);
+        root.addView(unlockControls, unlockParams);
+        unlockControls.setVisibility(View.GONE);
+        unlockControls.setOnClickListener(v -> setControlsLocked(false));
+
         root.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,orr,ob)-> resize(r-l,b-t));
         resize(container.getWidth(), container.getHeight());
         handler.post(progressTick);
         scheduleDismiss();
+    }
+
+    private static void cancelGesture(GestureDetector detector, MotionEvent event) {
+        MotionEvent cancel = MotionEvent.obtain(event);
+        cancel.setAction(MotionEvent.ACTION_CANCEL);
+        detector.onTouchEvent(cancel);
+        cancel.recycle();
+    }
+
+    private void applyZoom(int percent) {
+        zoomPercent = MobilePlayerGesturePolicy.clampZoom(percent);
+        player.setZoomPercents(zoomPercent);
+    }
+
+    private void showGestureStatus(String text, boolean autoHide) {
+        if (gestureStatus == null) return;
+        handler.removeCallbacks(hideGestureStatus);
+        gestureStatus.setText(text);
+        gestureStatus.setVisibility(View.VISIBLE);
+        if (autoHide) handler.postDelayed(hideGestureStatus, 1100L);
+    }
+
+    private void finishHold() {
+        if (!holdActive) return;
+        holdActive = false;
+        player.setSpeed(speedBeforeHold);
+        hideGestureStatus.run();
+        scheduleDismiss();
+    }
+
+    private void setControlsLocked(boolean lock) {
+        finishHold();
+        controlsLocked = lock;
+        if (unlockControls != null) unlockControls.setVisibility(lock ? View.VISIBLE : View.GONE);
+        if (lock) seeks.reset();
+        setVisible(!lock);
+        root.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
     }
 
     private float[] bottomRightPipDestination() {
@@ -459,6 +610,10 @@ final class MobileTouchPlayerControls {
 
     /** Called when Android has taken over rendering the real PiP surface. */
     void finishPipHandoff() {
+        finishHold();
+        controlsLocked = false;
+        if (unlockControls != null) unlockControls.setVisibility(View.GONE);
+        hideGestureStatus.run();
         videoContainer.animate().cancel();
         videoContainer.setTranslationX(0f);
         videoContainer.setTranslationY(0f);
@@ -510,18 +665,20 @@ final class MobileTouchPlayerControls {
 
     // YouTube-style navigation hierarchy with live options from the actual
     // ExoPlayer tracks, not hard-coded '4K/1080p' choices that may not exist.
-    void openSettings() { showOptions(); }
+    void openSettings() { if (!controlsLocked) showOptions(); }
 
     private void showOptions() {
         showSheet("Settings", null,
                 new String[]{"Quality", "Playback speed", "Audio language", "Audio quality",
                         "Captions", "Chapters", "Comments", "Advanced options",
-                        "Picture-in-picture", "Background audio"},
+                        "Picture-in-picture", "Background audio", "Sleep timer",
+                        "Screen zoom", "Lock touch controls"},
                 new Runnable[]{this::showQuality, this::showSpeeds, this::showAudioLanguage,
                         this::showAudioQuality, this::showCaptions, this::showChapters,
                         player::openMobileComments, this::showAdvancedOptions,
                         () -> activity.enterMobilePip(true),
-                        activity::startMobileBackgroundAudio});
+                        activity::startMobileBackgroundAudio, this::showSleepTimer,
+                        this::showZoom, () -> setControlsLocked(true)});
     }
 
     /** The provider may offer several bitrates for each audio language.
@@ -750,15 +907,69 @@ final class MobileTouchPlayerControls {
 
     private void showSpeeds() {
         final float[] speeds = {0.25f, 0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f};
-        String[] labels = new String[speeds.length];
-        Runnable[] actions = new Runnable[speeds.length];
+        String[] labels = new String[speeds.length + 1];
+        Runnable[] actions = new Runnable[speeds.length + 1];
         for (int i=0;i<speeds.length;i++) {
             final float value = speeds[i];
             labels[i] = (value == 1f ? "Normal" : value + "×")
                     + (Math.abs(player.getSpeed()-value)<0.01f ? "  ✓" : "");
             actions[i] = () -> player.setSpeed(value);
         }
+        labels[speeds.length] = "Custom speed…";
+        actions[speeds.length] = this::showCustomSpeed;
         showSheet("Playback speed", null, labels, actions);
+    }
+
+    private void showCustomSpeed() {
+        LinearLayout content = new LinearLayout(activity);
+        content.setOrientation(LinearLayout.VERTICAL);
+        content.setPadding(dp(22), dp(12), dp(22), dp(12));
+        TextView value = new TextView(activity);
+        value.setGravity(Gravity.CENTER);
+        value.setTextSize(24);
+        content.addView(value);
+        SeekBar slider = new SeekBar(activity);
+        slider.setMax(55);
+        slider.setProgress(Math.max(0, Math.min(55, Math.round((player.getSpeed() - .25f) / .05f))));
+        value.setText(String.format(Locale.US, "%.2f×", .25f + slider.getProgress() * .05f));
+        slider.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
+                value.setText(String.format(Locale.US, "%.2f×", .25f + progress * .05f));
+            }
+            @Override public void onStartTrackingTouch(SeekBar seekBar) {}
+            @Override public void onStopTrackingTouch(SeekBar seekBar) {}
+        });
+        content.addView(slider);
+        new AlertDialog.Builder(activity).setTitle("Custom playback speed")
+                .setView(content).setNegativeButton("Cancel", null)
+                .setPositiveButton("Apply", (dialog, which) ->
+                        player.setSpeed(.25f + slider.getProgress() * .05f)).show();
+    }
+
+    private void showSleepTimer() {
+        long remaining = MobileSleepTimer.remainingMs();
+        String status = remaining > 0L
+                ? "Pauses playback in " + format(remaining) : "Pause playback after a chosen time";
+        int[] times = {0, 10, 15, 30, 45, 60, 90};
+        String[] labels = new String[times.length];
+        Runnable[] actions = new Runnable[times.length];
+        for (int i = 0; i < times.length; i++) {
+            final int minutes = times[i];
+            labels[i] = minutes == 0 ? "Off" : minutes + " minutes";
+            actions[i] = () -> {
+                MobileSleepTimer.start(minutes);
+                showGestureStatus(minutes == 0 ? "Sleep timer off" :
+                        "Sleep timer set • " + minutes + " min", true);
+            };
+        }
+        showSheet("Sleep timer", status, labels, actions);
+    }
+
+    private void showZoom() {
+        showSheet("Screen zoom", "Pinch the video to adjust zoom",
+                new String[]{"Fit video (100%)", "125%", "150%", "200%"},
+                new Runnable[]{() -> applyZoom(100), () -> applyZoom(125),
+                        () -> applyZoom(150), () -> applyZoom(200)});
     }
 
     private void showCaptions() {
@@ -783,7 +994,11 @@ final class MobileTouchPlayerControls {
         LinearLayout layout = new LinearLayout(activity);
         layout.setOrientation(LinearLayout.VERTICAL);
         layout.setPadding(dp(16),dp(10),dp(16),dp(14));
-        layout.setBackgroundColor(0xFF202124);
+        GradientDrawable sheetBackground = new GradientDrawable();
+        sheetBackground.setColor(0xFF20252A);
+        int corner = dp(24);
+        sheetBackground.setCornerRadii(new float[]{corner,corner,corner,corner,0,0,0,0});
+        layout.setBackground(sheetBackground);
         LinearLayout sheetHeader = new LinearLayout(activity);
         sheetHeader.setGravity(Gravity.CENTER_VERTICAL);
         layout.addView(sheetHeader,new LinearLayout.LayoutParams(
@@ -923,6 +1138,10 @@ final class MobileTouchPlayerControls {
     }
 
     void onVideoChanged(Video video) {
+        finishHold();
+        seeks.reset();
+        if (controlsLocked) setControlsLocked(false);
+        if (zoomPercent != 100) applyZoom(100);
         if (scrubPreviews != null) scrubPreviews.setVideo(video);
         chapterMarkerDuration = -1;
         sponsorMarkerSignature = Long.MIN_VALUE;
@@ -943,6 +1162,7 @@ final class MobileTouchPlayerControls {
 
     void refresh() {
         if (released) return;
+        MobileSleepTimer.check();
         preferOriginalAudioOnce();
         boolean playing = player.getPlayWhenReady();
         if (lastMediaPlaying == null || lastMediaPlaying != playing) {
@@ -976,6 +1196,7 @@ final class MobileTouchPlayerControls {
     }
 
     void setFullscreenState(boolean landscape) {
+        fullscreenMode = landscape;
         fullscreen.setImageResource(landscape
                 ? R.drawable.mobile_ic_fullscreen_exit : R.drawable.mobile_ic_fullscreen);
         fullscreen.setContentDescription(landscape
@@ -1026,6 +1247,7 @@ final class MobileTouchPlayerControls {
     }
 
     void setVisible(boolean visible) {
+        visible = visible && !controlsLocked;
         this.visible = visible;
         top.setVisibility(visible ? View.VISIBLE : View.GONE);
         center.setVisibility(visible ? View.VISIBLE : View.GONE);
@@ -1055,13 +1277,22 @@ final class MobileTouchPlayerControls {
     }
 
     void pause() {
+        finishHold();
+        if (controlsLocked) {
+            controlsLocked = false;
+            unlockControls.setVisibility(View.GONE);
+            setVisible(false);
+        }
+        seeks.reset();
         running = false;
         handler.removeCallbacks(progressTick);
         handler.removeCallbacks(dismiss);
     }
 
     void release() {
+        finishHold();
         released = true;
+        handler.removeCallbacks(hideGestureStatus);
         handler.removeCallbacks(dismiss);
         handler.removeCallbacks(progressTick);
         if (scrubPreviews != null) scrubPreviews.release();

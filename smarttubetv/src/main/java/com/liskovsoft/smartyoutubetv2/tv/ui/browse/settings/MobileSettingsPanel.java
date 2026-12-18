@@ -19,6 +19,7 @@ import androidx.recyclerview.widget.RecyclerView;
 
 import com.liskovsoft.smartyoutubetv2.common.app.models.data.SettingsItem;
 import com.liskovsoft.smartyoutubetv2.tv.ui.common.MobileUi;
+import com.liskovsoft.smartyoutubetv2.tv.ui.common.MobileAppearance;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -43,7 +44,7 @@ final class MobileSettingsPanel extends RecyclerView {
         setLayoutManager(grid);
         setAdapter(adapter);
         setItemAnimator(null);
-        setBackgroundColor(Color.WHITE);
+        setBackgroundColor(MobileAppearance.background(getContext()));
         setClipToPadding(false);
         setOverScrollMode(OVER_SCROLL_IF_CONTENT_SCROLLS);
         setPadding(dp(12), dp(12), dp(12), dp(16));
@@ -75,7 +76,7 @@ final class MobileSettingsPanel extends RecyclerView {
 
     private GradientDrawable background() {
         GradientDrawable shape = new GradientDrawable();
-        shape.setColor(0xFFF5F5F5);
+        shape.setColor(MobileAppearance.surface(getContext()));
         shape.setCornerRadius(dp(14));
         return shape;
     }
@@ -100,11 +101,11 @@ final class MobileSettingsPanel extends RecyclerView {
 
             ImageView icon = new ImageView(getContext());
             icon.setScaleType(ImageView.ScaleType.FIT_CENTER);
-            icon.setColorFilter(0xFF272727);
+            icon.setColorFilter(MobileAppearance.ink(getContext()));
             row.addView(icon, new LinearLayout.LayoutParams(dp(33), dp(33)));
 
             TextView title = new TextView(getContext());
-            title.setTextColor(0xFF171717);
+            title.setTextColor(MobileAppearance.ink(getContext()));
             title.setTextSize(15);
             title.setTypeface(Typeface.DEFAULT, Typeface.NORMAL);
             title.setMaxLines(2);
@@ -115,7 +116,7 @@ final class MobileSettingsPanel extends RecyclerView {
             row.addView(title, titleParams);
             TextView chevron = new TextView(getContext());
             chevron.setText("\u203A");
-            chevron.setTextColor(0xFF666666);
+            chevron.setTextColor(MobileAppearance.muted(getContext()));
             chevron.setTextSize(26);
             chevron.setGravity(Gravity.CENTER);
             row.addView(chevron, new LinearLayout.LayoutParams(dp(24), dp(44)));

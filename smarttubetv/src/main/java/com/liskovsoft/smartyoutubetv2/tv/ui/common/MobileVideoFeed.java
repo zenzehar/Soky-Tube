@@ -43,9 +43,9 @@ import java.util.concurrent.TimeUnit;
 public final class MobileVideoFeed {
     public interface OnVideoClick { void onVideo(Video video); }
     public interface OnVideoVisible { void onVideoVisible(Video video); }
-    private static final int INK = Color.rgb(20, 20, 20);
-    private static final int SUBTEXT = Color.rgb(104, 104, 104);
-    private static final int BACKGROUND = Color.WHITE;
+    private final int INK;
+    private final int SUBTEXT;
+    private final int BACKGROUND;
     private final Context context;
     private final LinearLayout root;
     private final RecyclerView list;
@@ -74,6 +74,9 @@ public final class MobileVideoFeed {
 
     public MobileVideoFeed(Context context, OnVideoClick onClick, boolean categories) {
         this.context = context;
+        INK = MobileAppearance.ink(context);
+        SUBTEXT = MobileAppearance.muted(context);
+        BACKGROUND = MobileAppearance.background(context);
         this.onVideoClick = onClick;
         this.showChips = categories;
         root = new LinearLayout(context);
@@ -282,7 +285,7 @@ public final class MobileVideoFeed {
             chip.setPadding(dp(16), 0, dp(16), 0);
             boolean selected = category.equals(filter);
             chip.setTextColor(selected ? Color.WHITE : INK);
-            chip.setBackground(rounded(selected ? INK : 0xFFF1F1F1, 11));
+            chip.setBackground(MobileAppearance.ripple(context, selected ? MobileAppearance.BRAND : MobileAppearance.surface(context), 18));
             chip.setOnClickListener(v -> {
                 filter = category;
                 rebuildChips();
@@ -322,10 +325,12 @@ public final class MobileVideoFeed {
             card.setOrientation(LinearLayout.VERTICAL);
             card.setLayoutParams(new GridLayoutManager.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-            card.setBackgroundColor(BACKGROUND);
-            card.setPadding(0, 0, 0, dp(12));
+            card.setBackground(MobileAppearance.ripple(context, BACKGROUND, 14));
+            card.setPadding(dp(10), 0, dp(10), dp(10));
 
             AspectFrame imageFrame = new AspectFrame(context);
+            imageFrame.setBackground(rounded(MobileAppearance.surface(context), 14));
+            imageFrame.setClipToOutline(true);
             ImageView image = new ImageView(context);
             image.setScaleType(ImageView.ScaleType.CENTER_CROP);
             imageFrame.addView(image, new FrameLayout.LayoutParams(
@@ -340,6 +345,14 @@ public final class MobileVideoFeed {
                     Gravity.BOTTOM | Gravity.END);
             durationParams.setMargins(0, 0, dp(8), dp(8));
             imageFrame.addView(duration, durationParams);
+            android.widget.ProgressBar watched = new android.widget.ProgressBar(context, null,
+                    android.R.attr.progressBarStyleHorizontal);
+            watched.setMax(100);
+            watched.setProgressTintList(android.content.res.ColorStateList.valueOf(0xFF5CE0CA));
+            watched.setProgressBackgroundTintList(android.content.res.ColorStateList.valueOf(0x66000000));
+            watched.setVisibility(View.GONE);
+            imageFrame.addView(watched, new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, dp(4), Gravity.BOTTOM));
             card.addView(imageFrame, new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
@@ -386,7 +399,7 @@ public final class MobileVideoFeed {
             details.addView(more, new LinearLayout.LayoutParams(dp(42), dp(48)));
             card.addView(details);
 
-            return new VideoHolder(card, image, duration, title, metadata, avatar, more);
+            return new VideoHolder(card, image, duration, title, metadata, avatar, more, watched);
         }
 
         @Override public void onBindViewHolder(@NonNull VideoHolder h, int index) {
@@ -400,6 +413,10 @@ public final class MobileVideoFeed {
             h.avatar.setText(initial);
             h.duration.setText(video.isLive ? "LIVE" : durationText(video.getDurationMs()));
             h.duration.setVisibility(video.isLive || video.getDurationMs() > 0 ? View.VISIBLE : View.GONE);
+            int progress = Math.max(0, Math.min(100, Math.round(video.percentWatched)));
+            h.watched.setVisibility(!video.isLive && progress > 0 ? View.VISIBLE : View.GONE);
+            h.watched.setProgress(progress);
+            h.watched.setContentDescription(progress + "% watched");
             Glide.with(h.image)
                     .load(video.getCardImageUrl())
                     .centerCrop()
@@ -444,8 +461,9 @@ public final class MobileVideoFeed {
     private static final class VideoHolder extends RecyclerView.ViewHolder {
         final ImageView image;
         final TextView duration, title, metadata, avatar, more;
+        final android.widget.ProgressBar watched;
         VideoHolder(View root, ImageView image, TextView duration, TextView title,
-                    TextView metadata, TextView avatar, TextView more) {
+                    TextView metadata, TextView avatar, TextView more, android.widget.ProgressBar watched) {
             super(root);
             this.image=image;
             this.duration=duration;
@@ -453,6 +471,7 @@ public final class MobileVideoFeed {
             this.metadata=metadata;
             this.avatar=avatar;
             this.more=more;
+            this.watched=watched;
         }
     }
 

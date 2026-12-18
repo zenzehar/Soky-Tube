@@ -20,6 +20,7 @@ import androidx.leanback.widget.ObjectAdapter;
 import com.liskovsoft.smartyoutubetv2.common.app.models.data.Video;
 import com.liskovsoft.smartyoutubetv2.tv.R;
 import com.liskovsoft.smartyoutubetv2.tv.ui.common.MobileUi;
+import com.liskovsoft.smartyoutubetv2.tv.ui.common.MobileAppearance;
 import com.liskovsoft.smartyoutubetv2.tv.ui.common.MobileSystemBars;
 import com.liskovsoft.smartyoutubetv2.tv.ui.common.MobileVideoFeed;
 
@@ -51,6 +52,8 @@ final class MobileWatchPage {
             throw new IllegalStateException("Missing mobile watch containers");
         // The moving player must be allowed to cross the original 16:9 row
         // while it shrinks toward the bottom-right floating-window position.
+        screen.setBackgroundColor(MobileAppearance.background(activity));
+        below.setBackgroundColor(MobileAppearance.background(activity));
         screen.setClipChildren(false);
         screen.setClipToPadding(false);
         videoFrame.setClipChildren(false);
@@ -67,7 +70,7 @@ final class MobileWatchPage {
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
 
         title = new TextView(activity);
-        title.setTextColor(0xFF171717);
+        title.setTextColor(MobileAppearance.ink(activity));
         title.setTextSize(20);
         title.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         title.setMaxLines(2);
@@ -79,7 +82,7 @@ final class MobileWatchPage {
         description.addView(title);
 
         metadata = new TextView(activity);
-        metadata.setTextColor(0xFF777777);
+        metadata.setTextColor(MobileAppearance.muted(activity));
         metadata.setTextSize(12);
         metadata.setMaxLines(2);
         LinearLayout.LayoutParams metaParams = new LinearLayout.LayoutParams(
@@ -103,7 +106,7 @@ final class MobileWatchPage {
         channelRow.addView(avatar, new LinearLayout.LayoutParams(dp(40), dp(40)));
 
         author = new TextView(activity);
-        author.setTextColor(0xFF151515);
+        author.setTextColor(MobileAppearance.ink(activity));
         author.setTextSize(15);
         author.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         author.setMaxLines(1);
@@ -115,7 +118,7 @@ final class MobileWatchPage {
         avatar.setOnClickListener(v -> player.mobileAction(R.id.action_channel));
         author.setOnClickListener(v -> player.mobileAction(R.id.action_channel));
 
-        TextView subscribe = pill("Subscribe", 0xFF171717, Color.WHITE);
+        TextView subscribe = pill("Subscribe", MobileAppearance.BRAND, Color.WHITE);
         channelRow.addView(subscribe, new LinearLayout.LayoutParams(dp(105), dp(39)));
         subscribe.setOnClickListener(v -> player.mobileAction(R.id.action_subscribe));
 
@@ -143,7 +146,7 @@ final class MobileWatchPage {
         LinearLayout commentsCard = new LinearLayout(activity);
         commentsCard.setOrientation(LinearLayout.VERTICAL);
         commentsCard.setPadding(dp(16),dp(12),dp(16),dp(12));
-        commentsCard.setBackground(rounded(0xFFF2F2F2, 16));
+        commentsCard.setBackground(rounded(MobileAppearance.surface(activity), 16));
         LinearLayout.LayoutParams commentsParams = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, dp(84));
         commentsParams.topMargin = dp(10);
@@ -151,13 +154,13 @@ final class MobileWatchPage {
         TextView commentsHeading = new TextView(activity);
         commentsHeading.setText("Comments    ›");
         commentsHeading.setTextSize(16);
-        commentsHeading.setTextColor(0xFF1D1D1D);
+        commentsHeading.setTextColor(MobileAppearance.ink(activity));
         commentsHeading.setTypeface(Typeface.DEFAULT,Typeface.BOLD);
         commentsCard.addView(commentsHeading);
         TextView commentsHint = new TextView(activity);
         commentsHint.setText("View comments for this video");
         commentsHint.setTextSize(13);
-        commentsHint.setTextColor(0xFF666666);
+        commentsHint.setTextColor(MobileAppearance.muted(activity));
         commentsHint.setPadding(0,dp(7),0,0);
         commentsCard.addView(commentsHint);
         commentsCard.setContentDescription("Open video comments");
@@ -175,7 +178,7 @@ final class MobileWatchPage {
         TextView chapterHeading = new TextView(activity);
         chapterHeading.setText("Chapters");
         chapterHeading.setTextSize(17);
-        chapterHeading.setTextColor(0xFF171717);
+        chapterHeading.setTextColor(MobileAppearance.ink(activity));
         chapterHeading.setTypeface(Typeface.DEFAULT,Typeface.BOLD);
         chapterHeading.setPadding(0,dp(14),0,dp(9));
         chapterSection.addView(chapterHeading);
@@ -188,7 +191,7 @@ final class MobileWatchPage {
 
         TextView nextHeader = new TextView(activity);
         nextHeader.setText("Up next");
-        nextHeader.setTextColor(0xFF171717);
+        nextHeader.setTextColor(MobileAppearance.ink(activity));
         nextHeader.setTextSize(17);
         nextHeader.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         nextHeader.setPadding(0, dp(12), 0, dp(9));
@@ -245,7 +248,7 @@ final class MobileWatchPage {
         return view;
     }
     private void addPill(LinearLayout row, String text, Runnable callback) {
-        TextView pill = pill(text, 0xFFF1F1F1, 0xFF171717);
+        TextView pill = pill(text, MobileAppearance.surface(activity), MobileAppearance.ink(activity));
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(dp(92), dp(37));
         params.setMarginEnd(dp(8));
         row.addView(pill, params);
@@ -279,7 +282,7 @@ final class MobileWatchPage {
             String name = chapter.getTitleFull() != null ?
                     chapter.getTitleFull() : "Chapter";
             String timecode = formatChapterTime(chapter.startTimeMs);
-            TextView chip = pill(timecode + "  " + name,0xFFF2F2F2,0xFF1D1D1D);
+            TextView chip = pill(timecode + "  " + name,MobileAppearance.surface(activity),MobileAppearance.ink(activity));
             chip.setSingleLine(true);
             chip.setEllipsize(TextUtils.TruncateAt.END);
             chip.setGravity(Gravity.CENTER_VERTICAL);

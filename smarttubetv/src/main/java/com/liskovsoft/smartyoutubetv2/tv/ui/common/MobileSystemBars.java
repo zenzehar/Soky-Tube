@@ -98,8 +98,10 @@ public final class MobileSystemBars {
                 WindowManager.LayoutParams.FLAG_TRANSLUCENT_STATUS |
                 WindowManager.LayoutParams.FLAG_TRANSLUCENT_NAVIGATION);
         window.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
-        window.setStatusBarColor(lightStatusIcons ? Color.WHITE : Color.BLACK);
-        window.setNavigationBarColor(Color.WHITE);
+        boolean lightNav = !MobileAppearance.dark(activity);
+        boolean darkStatusIcons = lightStatusIcons && lightNav;
+        window.setStatusBarColor(lightStatusIcons ? MobileAppearance.background(activity) : Color.BLACK);
+        window.setNavigationBarColor(MobileAppearance.background(activity));
         View decor = window.getDecorView();
         int immersiveMask = View.SYSTEM_UI_FLAG_FULLSCREEN |
                 View.SYSTEM_UI_FLAG_HIDE_NAVIGATION |
@@ -108,9 +110,9 @@ public final class MobileSystemBars {
                 View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN |
                 View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION |
                 View.SYSTEM_UI_FLAG_LAYOUT_STABLE |
-                View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
-        int visibleAppearance = View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR |
-                (lightStatusIcons ? View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR : 0);
+                View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+        int visibleAppearance = (lightNav ? View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR : 0) |
+                (darkStatusIcons ? View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR : 0);
         decor.setSystemUiVisibility((decor.getSystemUiVisibility() & ~immersiveMask)
                 | visibleAppearance);
         if (Build.VERSION.SDK_INT >= 30) {
@@ -119,8 +121,8 @@ public final class MobileSystemBars {
             if (bars != null) {
                 bars.show(WindowInsets.Type.statusBars() | WindowInsets.Type.navigationBars());
                 bars.setSystemBarsAppearance(
-                        WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS |
-                        (lightStatusIcons ? WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS : 0),
+                        (lightNav ? WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS : 0) |
+                        (darkStatusIcons ? WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS : 0),
                         WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS |
                         WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS);
             }
