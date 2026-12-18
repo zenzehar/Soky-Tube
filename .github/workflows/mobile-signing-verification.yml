@@ -1,0 +1,41 @@
+name: Verify Soky Tube permanent signing credentials
+on:
+  push:
+    branches:
+      - 'verify/soky-mobile-signing-20261218'
+permissions:
+  contents: read
+jobs:
+  verify-signer:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Verify pinned key and sign a disposable test JAR
+        env:
+          KEYSTORE_B64: ${{ secrets.SOKY_MOBILE_KEYSTORE_B64 }}
+          STORE_PASSWORD: ${{ secrets.SOKY_MOBILE_STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.SOKY_MOBILE_KEY_PASSWORD }}
+          EXPECTED_CERT: ${{ vars.SOKY_MOBILE_CERT_SHA256 }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          WORK="$(mktemp -d "$RUNNER_TEMP/soky-signing-check.XXXXXX")"
+          trap 'rm -rf -- "$WORK"' EXIT
+          [[ -n "$KEYSTORE_B64" && -n "$STORE_PASSWORD" && -n "$KEY_PASSWORD" ]]
+          [[ "$EXPECTED_CERT" =~ ^[a-f0-9]{64}$ ]]
+          [[ "$STORE_PASSWORD" =~ ^[A-Za-z0-9_-]{24,128}$ && "$KEY_PASSWORD" =~ ^[A-Za-z0-9_-]{24,128}$ ]]
+          [[ "$STORE_PASSWORD" == "$KEY_PASSWORD" ]]
+          printf '%s' "$KEYSTORE_B64" | base64 --decode > "$WORK/key.p12"
+          keytool -exportcert -storetype PKCS12 -keystore "$WORK/key.p12" -alias sokytube-mobile -storepass:env STORE_PASSWORD -file "$WORK/cert.der"
+          ACTUAL="$(sha256sum "$WORK/cert.der" | cut -d' ' -f1)"
+          [[ "$ACTUAL" == "$EXPECTED_CERT" ]]
+          echo "Persistent signing certificate verified: $ACTUAL"
+          printf '%s\n' 'Soky Tube disposable signing test' > "$WORK/test.txt"
+          jar --create --file "$WORK/test.jar" -C "$WORK" test.txt
+          jarsigner -keystore "$WORK/key.p12" -storetype PKCS12 -storepass:env STORE_PASSWORD -keypass:env KEY_PASSWORD "$WORK/test.jar" sokytube-mobile
+          jarsigner -verify "$WORK/test.jar"
+          keytool -printcert -jarfile "$WORK/test.jar" -rfc | openssl x509 -outform DER > "$WORK/signed-cert.der"
+          SIGNER="$(sha256sum "$WORK/signed-cert.der" | cut -d' ' -f1)"
+          [[ "$SIGNER" == "$EXPECTED_CERT" ]]
+          echo "Private-key signing and certificate match verified: $SIGNER"
