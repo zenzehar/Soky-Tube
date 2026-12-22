@@ -36,4 +36,25 @@ public class Mobile724Test {
         assertEquals(-1,MobileCarSeekPolicy.forAction(MobileCarSeekPolicy.RESTART,81000,90000,false,false));
         assertEquals(0,MobileCarSeekPolicy.forAction(MobileCarSeekPolicy.RESTART,81000,90000,true,false));
     }
+
+    @Test public void sourceOrientationAndOverrides() {
+        assertTrue(MobileDisplay.portrait(0,9f/16,false));
+        assertFalse(MobileDisplay.portrait(0,16f/9,true));
+        assertTrue(MobileDisplay.portrait(0,1,false));
+        assertTrue(MobileDisplay.portrait(0,0,true));
+        assertTrue(MobileDisplay.portrait(1,2,false));
+        assertFalse(MobileDisplay.portrait(2,.5f,true));
+    }
+    @Test public void autoCropProtectsEdges() {
+        assertTrue(MobileDisplay.crop(0,1.96f,2000,1000));
+        assertFalse(MobileDisplay.crop(0,16f/9,2200,1000));
+        assertFalse(MobileDisplay.crop(0,0,0,0));
+        assertFalse(MobileDisplay.crop(1,1,100,100));
+        assertTrue(MobileDisplay.crop(2,1,100,200));
+    }
+    @Test public void skipSameOrAbsentVideo() {
+        assertFalse(com.liskovsoft.smartyoutubetv2.common.app.models.playback.MobileEnd.different("a","a"));
+        assertFalse(com.liskovsoft.smartyoutubetv2.common.app.models.playback.MobileEnd.different("a",null));
+        assertTrue(com.liskovsoft.smartyoutubetv2.common.app.models.playback.MobileEnd.different("a","b"));
+    }
 }

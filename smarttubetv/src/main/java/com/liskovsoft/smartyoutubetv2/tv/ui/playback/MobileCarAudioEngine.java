@@ -1,6 +1,7 @@
 package com.liskovsoft.smartyoutubetv2.tv.ui.playback;
 
 import android.content.Context;
+import com.liskovsoft.smartyoutubetv2.common.app.models.playback.MobileEnd;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.Bundle;
@@ -188,6 +189,7 @@ final class MobileCarAudioEngine {
                     main.removeCallbacks(checkpoint);
                     if (isCheckpointPlaying()) main.postDelayed(checkpoint, 8_000);
                     else saveCheckpoint();
+                    if (ready && state == Player.STATE_ENDED) main.post(() -> endAudio(attached, request));
                     if (!ready && state == Player.STATE_BUFFERING) {
                         // Legacy connector reports BUFFERING regardless of
                         // playWhenReady; re-publish a genuinely paused state
@@ -322,6 +324,31 @@ final class MobileCarAudioEngine {
                 .setActions(PlaybackStateCompat.ACTION_PLAY |
                         PlaybackStateCompat.ACTION_PLAY_FROM_MEDIA_ID)
                 .build());
+    }
+
+    private void endAudio(SimpleExoPlayer attached, long request) {
+        if (released || player != attached || !requests.isCurrent(request) ||
+                !attached.getPlayWhenReady() || attached.getPlaybackState() != Player.STATE_ENDED) return;
+        int action = MobileEnd.read(context);
+        if (action == MobileEnd.LOOP) { playCurrent(); return; }
+        if (action == MobileEnd.STOP) { pause(); return; }
+        String id = current.videoId;
+        disposeLookup();
+        formatLookup = YouTubeServiceManager.instance().getMediaItemService()
+                .getMetadataObserve(id).firstOrError().timeout(12,TimeUnit.SECONDS)
+                .subscribeOn(Schedulers.io()).subscribe(metadata -> main.post(() -> {
+                    if (released || player != attached || !requests.isCurrent(request)
+                            || !attached.getPlayWhenReady() || attached.getPlaybackState() != Player.STATE_ENDED) return;
+                    com.liskovsoft.mediaserviceinterfaces.data.MediaItem next = metadata.getNextVideo();
+                    if (next == null || !MobileCarResumeState.validVideoId(next.getVideoId())
+                            || !MobileEnd.different(id,next.getVideoId())) { pause(); return; }
+                    releasePlayer();
+                    MobileCarResumeState.save(context,next.getVideoId(),next.getTitle(),next.getAuthor(),0,false);
+                    resume(MobileCarResumeState.get(context));
+                }), error -> main.post(() -> {
+                    if (!released && player == attached && requests.isCurrent(request)
+                            && attached.getPlaybackState() == Player.STATE_ENDED) pause();
+                }));
     }
 
     private void playCurrent() {

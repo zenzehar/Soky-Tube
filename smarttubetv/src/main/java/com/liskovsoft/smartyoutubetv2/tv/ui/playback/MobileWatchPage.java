@@ -255,6 +255,7 @@ final class MobileWatchPage {
         videoFrame.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, orr, ob) -> {
             int width = r - l;
             int height = b - t;
+            if (width > 0 && height > 0 && (width != orr - ol || height != ob - ot)) updateScale();
             if (width > 0 && height > 0 &&
                     (width != orr - ol || height != ob - ot))
                 videoFrame.post(() -> activity.onMobileVideoFrameLaidOut(
@@ -392,6 +393,11 @@ final class MobileWatchPage {
             metadata.setText(second.toString().substring(name.length()).replaceFirst("^[ ·•|]+",""));
         boolean wasShort = isShortVideo;
         isShortVideo = video.isShorts;
+        if (!TextUtils.equals(sourceId, video.videoId)) {
+            sourceId = video.videoId;
+            sourceRatio = 0;
+            if (expanded && !inPip) videoFrame.postDelayed(this::readFormat, 1200);
+        }
         if (wasShort != isShortVideo) videoFrame.post(this::applyLayout);
         // Reinitialise storyboard thumbnails and chapter titles for new video.
         touchControls.onVideoChanged(video);
@@ -442,6 +448,8 @@ final class MobileWatchPage {
     }
     void setPipMode(boolean pip) {
         inPip = pip;
+        if (pip && player.getView() != null) player.setResizeMode(com.google.android.exoplayer2.ui.AspectRatioFrameLayout.RESIZE_MODE_FIT);
+        else if (!pip && expanded) requestDirection();
         touchControls.setVisible(false);
         if (pip) touchControls.finishPipHandoff();
         else {
@@ -480,7 +488,7 @@ final class MobileWatchPage {
         // the Android window repeatedly as the player resized, which can
         // orphan an otherwise valid GPU video layer until window refocus.
         activity.updateMobilePlayerWindowMode(landscape);
-        if (landscape) {
+        if (landscape || expanded) {
             params.height = ViewGroup.LayoutParams.MATCH_PARENT;
             below.setVisibility(View.GONE);
         } else {
@@ -503,17 +511,65 @@ final class MobileWatchPage {
             // No legacy TV-style fullscreen flags are reapplied in portrait.
         }
         videoFrame.setLayoutParams(params);
-        touchControls.setFullscreenState(landscape);
+        touchControls.setFullscreenState(landscape || expanded);
+        videoFrame.post(this::updateScale);
     }
 
-    /** One predictable fullscreen/restore action, irrespective of rotation sensor. */
-    void toggleFullscreen() {
-        boolean landscape = activity.getResources().getConfiguration().orientation ==
-                Configuration.ORIENTATION_LANDSCAPE;
+    boolean expanded;
+    private float sourceRatio;
+    private String sourceId;
+
+    private int setting(String key) {
+        return activity.getSharedPreferences("mobile_navigation",0).getInt(key,0);
+    }
+
+    private void readFormat() {
+        if (inPip || activity.isFinishing() || player.getView() == null || sourceRatio > 0) return;
+        com.liskovsoft.smartyoutubetv2.common.exoplayer.selector.FormatItem f = player.getVideoFormat();
+        if (f != null && f.getWidth() > 0 && f.getHeight() > 0 &&
+                f.getWidth() < 10000 && f.getHeight() < 10000)
+            sourceChanged((float)f.getWidth()/f.getHeight());
+    }
+
+    void sourceChanged(float ratio) {
+        if (!(ratio > 0) || activity.isFinishing()) return;
+        sourceRatio = ratio;
+        if (expanded && !inPip) requestDirection();
+        updateScale();
+    }
+
+    private void requestDirection() {
+        boolean portrait = MobileDisplay.portrait(setting("direction"),sourceRatio,isShortVideo);
+        int target = portrait ? ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+                : ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE;
+        if (activity.getRequestedOrientation() != target) activity.setRequestedOrientation(target);
+    }
+
+    private void updateScale() {
+        if (inPip || player.getView() == null || activity.isFinishing()) return;
+        boolean full = expanded || activity.getResources().getConfiguration().orientation == Configuration.ORIENTATION_LANDSCAPE;
+        boolean crop = full && MobileDisplay.crop(setting("framing"),sourceRatio,videoFrame.getWidth(),videoFrame.getHeight());
+        player.setResizeMode(crop ? com.google.android.exoplayer2.ui.AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+                : com.google.android.exoplayer2.ui.AspectRatioFrameLayout.RESIZE_MODE_FIT);
+    }
+
+    void enterFullscreen() {
         touchControls.clearTransitionTransformImmediately();
-        activity.setRequestedOrientation(landscape
-                ? ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
-                : ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
+        expanded = true;
+        readFormat();
+        requestDirection();
+        applyLayout();
+    }
+
+    void toggleFullscreen() {
+        if (!expanded && activity.getResources().getConfiguration().orientation != Configuration.ORIENTATION_LANDSCAPE) {
+            enterFullscreen();
+            return;
+        }
+        expanded = false;
+        touchControls.clearTransitionTransformImmediately();
+        activity.setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
+        applyLayout();
     }
 
     // All player-control lifecycle operations belong to the native fragment.

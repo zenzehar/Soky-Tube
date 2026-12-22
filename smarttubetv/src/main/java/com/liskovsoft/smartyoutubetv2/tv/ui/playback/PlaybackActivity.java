@@ -178,10 +178,18 @@ public class PlaybackActivity extends LeanbackActivity {
      */
     void updateMobilePlayerWindowMode(boolean landscape) {
         if (MobileUi.isHandheld(this) && !isInPipMode())
-            MobileSystemBars.setVideoFullscreen(this, landscape);
+            MobileSystemBars.setVideoFullscreen(this, landscape || (mMobileWatch != null && mMobileWatch.expanded));
     }
 
     /** Explicit touch control independent of the accelerometer setting. */
+    void mobileRatio(float ratio) {
+        if (mMobileWatch != null) mMobileWatch.sourceChanged(ratio);
+    }
+
+    void applyMobileDisplay() {
+        if (mMobileWatch != null && !isInPipMode()) mMobileWatch.enterFullscreen();
+    }
+
     void toggleMobileFullscreen() {
         if (MobileUi.isHandheld(this) && mMobileWatch != null && !isInPipMode())
             mMobileWatch.toggleFullscreen();

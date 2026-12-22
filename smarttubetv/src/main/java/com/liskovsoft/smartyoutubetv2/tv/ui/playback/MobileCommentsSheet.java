@@ -313,19 +313,68 @@ final class MobileCommentsSheet {
         draft.setMinLines(3);
         draft.setGravity(Gravity.TOP | Gravity.START);
         draft.setTextDirection(View.TEXT_DIRECTION_FIRST_STRONG);
-        new android.app.AlertDialog.Builder(activity)
+        android.app.AlertDialog editor = new android.app.AlertDialog.Builder(activity)
                 .setTitle(item == null ? "Comment" : "Reply")
-                .setMessage("Copy your draft, then paste and post it on YouTube.")
+                .setMessage("Checking your YouTube channel…")
                 .setView(draft).setNegativeButton("Cancel",null)
-                .setPositiveButton("Copy and open YouTube",(d,i) -> {
-                    String text = draft.getText().toString().trim();
-                    if (!text.isEmpty()) {
+                .setPositiveButton("Post",null)
+                .setNeutralButton("Copy & open YouTube",(d,i) -> {
+                    String value = draft.getText().toString().trim();
+                    if (!value.isEmpty()) {
                         android.content.ClipboardManager clipboard = (android.content.ClipboardManager)
                                 activity.getSystemService(android.content.Context.CLIPBOARD_SERVICE);
-                        clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Comment draft",text));
+                        clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Comment draft",value));
                     }
                     openThread(item);
-                }).show();
+                }).create();
+        editor.show();
+        android.widget.Button post = editor.getButton(-1);
+        post.setEnabled(false);
+        if (item != null && android.text.TextUtils.isEmpty(item.getId())) {
+            editor.setMessage("This thread can only be opened in YouTube.");
+            return;
+        }
+        final String parent = item == null ? null : item.getId().split("[.]",2)[0];
+        io.reactivex.Single.fromCallable(MobilePost::new).subscribeOn(io.reactivex.schedulers.Schedulers.io())
+                .subscribe(api -> main.post(() -> {
+                    if (!editor.isShowing() || closed || activity.isFinishing()) return;
+                    editor.setMessage("Posting publicly as " + api.author());
+                    post.setEnabled(true);
+                    post.setOnClickListener(v -> {
+                        String value = draft.getText().toString().trim();
+                        if (value.isEmpty() || value.length() > 10000) {
+                            draft.setError("Enter 1–10,000 characters");
+                            return;
+                        }
+                        if (closed || videoId == null || !videoId.equals(activity.mobileVideoId())) {
+                            editor.setMessage("Video changed. Reopen comments for the current video.");
+                            return;
+                        }
+                        post.setEnabled(false);
+                        editor.setCancelable(false);
+                        draft.setEnabled(false);
+                        editor.getButton(-2).setEnabled(false);
+                        editor.getButton(-3).setEnabled(false);
+                        editor.setMessage("Posting…");
+                        io.reactivex.Completable.fromAction(() -> api.send(videoId,parent,value))
+                                .subscribeOn(io.reactivex.schedulers.Schedulers.io())
+                                .subscribe(() -> main.post(() -> {
+                                    if (!editor.isShowing() || activity.isFinishing()) return;
+                                    editor.dismiss();
+                                    android.widget.Toast.makeText(activity,"Posted to YouTube",
+                                            android.widget.Toast.LENGTH_SHORT).show();
+                                }), error -> main.post(() -> {
+                                    if (!editor.isShowing() || activity.isFinishing()) return;
+                                    editor.setCancelable(true);
+                                    draft.setEnabled(true);
+                                    editor.getButton(-2).setEnabled(true);
+                                    editor.getButton(-3).setEnabled(true);
+                                    editor.setMessage("Could not confirm posting. Check YouTube before trying again.");
+                                }));
+                    });
+                }), error -> main.post(() -> {
+                    if (editor.isShowing()) editor.setMessage("Can't verify your posting channel. Sign in or use Copy & open YouTube.");
+                }));
     }
 
     private void appendComment(CommentItem item) {

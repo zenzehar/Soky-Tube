@@ -2,6 +2,7 @@ package com.liskovsoft.smartyoutubetv2.tv.ui.playback;
 
 import com.liskovsoft.smartyoutubetv2.tv.ui.common.MobileProfile;
 import android.content.Context;
+import com.liskovsoft.smartyoutubetv2.common.app.models.playback.MobileEnd;
 import android.graphics.Point;
 import android.graphics.Rect;
 import android.os.Build;
@@ -377,6 +378,7 @@ final class MobileTouchPlayerControls {
         FrameLayout.LayoutParams topParams = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(56), Gravity.TOP);
         root.addView(top, topParams);
+        addButton(top, R.drawable.soky_player_back, "Back", activity::onBackPressed, 48);
         addButton(top, R.drawable.soky_down, "Minimise over Soky Tube", () -> activity.enterMobilePip(true), 48);
         View filler = new View(activity);
         top.addView(filler, new LinearLayout.LayoutParams(0, 1, 1f));
@@ -484,6 +486,7 @@ final class MobileTouchPlayerControls {
         fullscreenPos.rightMargin = dp(10);
         fullscreenPos.bottomMargin = dp(29);
         root.addView(fullscreen, fullscreenPos);
+        fullscreen.setOnLongClickListener(v -> { showDisplay(); return true; });
         fullscreen.setOnClickListener(v -> {
             activity.toggleMobileFullscreen();
             scheduleDismiss();
@@ -679,8 +682,9 @@ final class MobileTouchPlayerControls {
         showSheet("Playback settings", null,
                 new String[]{"Quality    ·    " + quality + "   ›", "Playback speed    ·    " +
                         String.format(Locale.getDefault(), "%.2f×", player.getSpeed()) + "   ›",
-                        "Captions    ·    " + captions + "   ›", "Lock screen", "More   ›"},
-                new Runnable[]{this::showQuality, this::showSpeeds, this::showCaptions,
+                        "Captions    ·    " + captions + "   ›", "When video ends    ·    " + END[MobileEnd.read(activity)] + "   ›",
+                        "Fullscreen    ·    " + DIRECTION[option("direction")] + "   ›", "Lock screen", "More   ›"},
+                new Runnable[]{this::showQuality, this::showSpeeds, this::showCaptions, this::showEnd, this::showDisplay,
                         () -> setControlsLocked(true), this::showAdvancedOptions});
     }
 
@@ -867,13 +871,13 @@ final class MobileTouchPlayerControls {
         long timer = MobileSleepTimer.remainingMs();
         showSheet("More settings", null,
                 new String[]{"Back button    ·    " + (activity.backToPip() ? "Minimise to PiP" : "Close video"),
-                        "Loop video", "Sleep timer    ·    " + (timer > 0 ? format(timer) : "Off") + "   ›",
+                        "Sleep timer    ·    " + (timer > 0 ? format(timer) : "Off") + "   ›",
                         "Audio track   ›", "Screen zoom    ·    " + zoomPercent + "%   ›",
                         "Audio quality   ›", "Chapters   ›", "Background audio",
                         "Minimise to system PiP", "SponsorBlock settings   ›",
                         "Video information", "Copy playback diagnostics"},
                 new Runnable[]{() -> { activity.toggleBackToPip(); showAdvancedOptions(); },
-                        () -> runAction(R.id.action_repeat), this::showSleepTimer, this::showAudioLanguage, this::showZoom,
+                        this::showSleepTimer, this::showAudioLanguage, this::showZoom,
                         this::showAudioQuality, this::showChapters, activity::startMobileBackgroundAudio,
                         () -> activity.enterMobilePip(false),
                         () -> com.liskovsoft.smartyoutubetv2.common.app.presenters.settings
@@ -1021,6 +1025,42 @@ final class MobileTouchPlayerControls {
         showSheet("Sleep timer", status, labels, actions);
     }
 
+    private static final String[] END = {"Play next", "Repeat current", "Stop"};
+    private static final String[] DIRECTION = {"Auto", "Portrait", "Landscape"};
+    private static final String[] FRAME = {"Auto", "Fit", "Fill"};
+
+    private int option(String key) {
+        int value = activity.getSharedPreferences("mobile_navigation",0).getInt(key,0);
+        return value >= 0 && value <= 2 ? value : 0;
+    }
+
+    private void showEnd() {
+        String[] labels = END.clone();
+        int current = MobileEnd.read(activity);
+        labels[current] += "   ✓";
+        showSheet("When video ends", "Applies to videos and Shorts", labels,
+                new Runnable[]{() -> MobileEnd.save(activity,MobileEnd.NEXT),
+                        () -> MobileEnd.save(activity,MobileEnd.LOOP),
+                        () -> MobileEnd.save(activity,MobileEnd.STOP)});
+    }
+
+    private void showDisplay() {
+        String[] labels = new String[6];
+        Runnable[] actions = new Runnable[6];
+        for (int i = 0; i < 6; i++) {
+            final int value = i % 3;
+            final String key = i < 3 ? "direction" : "framing";
+            labels[i] = (i < 3 ? "Orientation   ·   " + DIRECTION[value] : "Frame   ·   " + FRAME[value])
+                    + (option(key) == value ? "   ✓" : "");
+            actions[i] = () -> {
+                activity.getSharedPreferences("mobile_navigation",0).edit().putInt(key,value).apply();
+                applyZoom(100);
+                activity.applyMobileDisplay();
+            };
+        }
+        showSheet("Fullscreen", "Auto follows the source. Fill crops the edges.", labels, actions);
+    }
+
     private void showZoom() {
         showSheet("Screen zoom", "Pinch the video to adjust zoom",
                 new String[]{"Fit video (100%)", "125%", "150%", "200%"},
@@ -1139,7 +1179,7 @@ final class MobileTouchPlayerControls {
                     label.startsWith("Playback speed") ? R.drawable.soky_speed :
                     label.startsWith("Captions") ? R.drawable.soky_cc :
                     label.startsWith("Lock screen") ? R.drawable.soky_lock :
-                    label.startsWith("Loop video") ? R.drawable.soky_loop :
+                    label.startsWith("When video ends") ? R.drawable.soky_loop :
                     label.startsWith("Sleep timer") ? R.drawable.soky_moon :
                     label.startsWith("More   ") ? R.drawable.mobile_ic_settings :
                     label.startsWith("Minimise") ? R.drawable.mobile_ic_pip : 0;

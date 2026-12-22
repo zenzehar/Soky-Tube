@@ -1464,6 +1464,22 @@ public class PlaybackFragment extends SeekModePlaybackFragment implements Playba
     }
 
     @Override
+    protected void onVideoSizeChanged(int width, int height) {
+        if (width <= 0 || height <= 0 || getView() == null) return;
+        super.onVideoSizeChanged(width,height);
+        if (getActivity() instanceof PlaybackActivity && MobileUi.isHandheld(getContext())) {
+            float ratio = (float) width / height;
+            com.google.android.exoplayer2.Format format = mPlayer == null ? null : mPlayer.getVideoFormat();
+            if (format != null && format.width > 0 && format.height > 0) {
+                ratio = (float) format.width / format.height;
+                if (format.pixelWidthHeightRatio > 0) ratio *= format.pixelWidthHeightRatio;
+                if (format.rotationDegrees == 90 || format.rotationDegrees == 270) ratio = 1f / ratio;
+            }
+            ((PlaybackActivity)getActivity()).mobileRatio(ratio);
+        }
+    }
+
+    @Override
     public void setResizeMode(int mode) {
         setResize(mode);
     }

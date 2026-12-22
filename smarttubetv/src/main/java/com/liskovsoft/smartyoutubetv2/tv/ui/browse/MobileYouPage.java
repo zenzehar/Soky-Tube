@@ -2,6 +2,7 @@ package com.liskovsoft.smartyoutubetv2.tv.ui.browse;
 
 import com.liskovsoft.smartyoutubetv2.tv.ui.common.MobileProfile;
 import android.content.Intent;
+import com.liskovsoft.smartyoutubetv2.common.app.models.playback.MobileEnd;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
@@ -166,6 +167,14 @@ final class MobileYouPage {
         menuItem("History", R.drawable.icon_history, () -> openSection("history"));
         menuItem("Your playlists", R.drawable.icon_playlist, () -> openSection("playlist"));
         menuItem("Saved on this phone", R.drawable.icon_playlist, () -> openLocal("saved"));
+        menuItem("When video ends", R.drawable.soky_loop, () ->
+                new android.app.AlertDialog.Builder(activity)
+                        .setTitle("When video ends")
+                        .setSingleChoiceItems(new String[]{"Play next","Repeat current","Stop"},
+                                MobileEnd.read(activity), (dialog, which) -> {
+                                    MobileEnd.save(activity, which);
+                                    dialog.dismiss();
+                                }).setNegativeButton("Cancel",null).show());
         menuItem("Android Auto diagnostics", R.drawable.mobile_ic_settings, this::carDiagnostics);
         menuItem("Settings", R.drawable.mobile_ic_settings, () -> openSection("settings"));
         separator();

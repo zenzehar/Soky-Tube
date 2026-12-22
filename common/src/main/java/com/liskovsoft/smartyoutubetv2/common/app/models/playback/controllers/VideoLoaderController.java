@@ -1,6 +1,7 @@
 package com.liskovsoft.smartyoutubetv2.common.app.models.playback.controllers;
 
 import android.os.Build.VERSION;
+import com.liskovsoft.smartyoutubetv2.common.app.models.playback.MobileEnd;
 
 import com.liskovsoft.mediaserviceinterfaces.MediaItemService;
 import com.liskovsoft.mediaserviceinterfaces.ServiceManager;
@@ -383,7 +384,9 @@ public class VideoLoaderController extends BasePlayerController {
     private void disposeActions() {
         MediaServiceManager.instance().disposeActions();
         RxHelper.disposeActions(mFormatInfoAction);
-        Utils.removeCallbacks(mReloadVideo, mLoadNext, mRestartEngine, mMetadataSync);
+        waitingFor = null;
+        attempts = 0;
+        Utils.removeCallbacks(retryNext, mReloadVideo, mLoadNext, mRestartEngine, mMetadataSync);
     }
 
     public void restartEngine() {
@@ -407,6 +410,17 @@ public class VideoLoaderController extends BasePlayerController {
 
         if (isEmbedPlayer()) {
             playbackMode = PlayerConstants.PLAYBACK_MODE_CLOSE;
+        }
+
+        if (mobile() && !isEmbedPlayer() && !video.finishOnEnded && !getGeneralData().isChildModeEnabled()) {
+            if (playbackMode == PlayerConstants.PLAYBACK_MODE_ALL) {
+                advanceMobile(video);
+                return;
+            }
+            if (playbackMode == PlayerConstants.PLAYBACK_MODE_PAUSE) {
+                getPlayer().setPlayWhenReady(false);
+                return;
+            }
         }
 
         switch (playbackMode) {
@@ -584,12 +598,68 @@ public class VideoLoaderController extends BasePlayerController {
         //}
     }
 
+    private boolean mobile() {
+        return getContext() != null && "com.sokytube.mobile".equals(getContext().getPackageName());
+    }
+
+    private Video waitingFor;
+    private int attempts;
+    private final Runnable retryNext = () -> {
+        if (getPlayer() == null || waitingFor == null || waitingFor != getVideo()) return;
+        if (!getPlayer().getPlayWhenReady() || getPlayer().getPositionMs() + 500 < getPlayer().getDurationMs()) {
+            attempts = 0;
+            waitingFor = null;
+            return;
+        }
+        applyPlaybackMode(getPlaybackMode());
+    };
+
+    private boolean playableOther(Video current, Video candidate) {
+        return candidate != null && !candidate.isChapter && candidate.hasVideo()
+                && MobileEnd.different(current.videoId, candidate.videoId);
+    }
+
+    private void advanceMobile(Video current) {
+        Utils.removeCallbacks(retryNext);
+        Video next = mSuggestionsController.getNext();
+        if (!playableOther(current,next) && current.nextMediaItem != null)
+            next = Video.from(current.nextMediaItem);
+        if (!playableOther(current,next)) {
+            for (int row = 0; row < 12; row++) {
+                VideoGroup group = getPlayer().getSuggestionsByIndex(row);
+                if (group == null) break;
+                if (group.isEmpty()) continue;
+                for (Video candidate : group.getVideos()) {
+                    if (playableOther(current,candidate)) {
+                        openVideoInt(candidate);
+                        return;
+                    }
+                }
+            }
+            if (attempts++ < 5) {
+                waitingFor = current;
+                Utils.postDelayed(retryNext, 1000);
+            } else {
+                attempts = 0;
+                getPlayer().setPlayWhenReady(false);
+            }
+            return;
+        }
+        openVideoInt(next);
+    }
+
     private int getPlaybackMode() {
         int playbackMode = getPlayerData().getPlaybackMode();
 
         Video video = getVideo();
         if (video != null && video.finishOnEnded) {
             playbackMode = PlayerConstants.PLAYBACK_MODE_CLOSE;
+        } else if (mobile() && !getGeneralData().isChildModeEnabled()) {
+            switch (MobileEnd.read(getContext())) {
+                case MobileEnd.LOOP: return PlayerConstants.PLAYBACK_MODE_ONE;
+                case MobileEnd.STOP: return PlayerConstants.PLAYBACK_MODE_PAUSE;
+                default: return PlayerConstants.PLAYBACK_MODE_ALL;
+            }
         } else if (video != null && video.belongsToShortsGroup() && getPlayerTweaksData().isLoopShortsEnabled()) {
             playbackMode = PlayerConstants.PLAYBACK_MODE_ONE;
         }
