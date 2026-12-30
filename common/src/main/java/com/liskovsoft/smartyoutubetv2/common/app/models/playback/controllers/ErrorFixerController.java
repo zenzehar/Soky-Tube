@@ -51,6 +51,8 @@ public class ErrorFixerController extends BasePlayerController implements OnLong
 
         if (isStreamEnded()) {
             getMainController().onPlayEnd();
+        } else if (getPlayer().getPlayWhenReady() && mVideoLoaderController.tryNextLiveSource()) {
+            return;
         } else if (isOfflineVideo() && isSubtitlesEnabled()) {
             // Long loading subtitles cause hangs
             disableSubtitles();
@@ -139,6 +141,10 @@ public class ErrorFixerController extends BasePlayerController implements OnLong
         if (isStreamEnded()) {
             // Url no longer works (e.g. live stream ended)
             getMainController().onPlayEnd();
+            return;
+        }
+
+        if (type == PlayerEventListener.ERROR_TYPE_SOURCE && mVideoLoaderController.tryNextLiveSource()) {
             return;
         }
 

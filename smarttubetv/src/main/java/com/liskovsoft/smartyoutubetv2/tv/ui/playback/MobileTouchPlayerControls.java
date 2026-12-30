@@ -433,7 +433,7 @@ final class MobileTouchPlayerControls {
                     long at = Math.round(duration * value / 1000d);
                     String chapter = chapterTitle(at);
                     time.setText(duration > 0 ? format(at) + " / " + format(duration) +
-                            (chapter == null ? "" : "   ·   " + chapter) : "LIVE");
+                            (chapter == null ? "" : "   ·   " + chapter) : unknownDurationLabel());
                     if (scrubPreviews != null) scrubPreviews.showAt(at);
                 }
             }
@@ -1356,8 +1356,14 @@ final class MobileTouchPlayerControls {
         } else {
             seek.setEnabled(false);
             seek.setProgress(0);
-            time.setText("LIVE");
+            time.setText(unknownDurationLabel());
         }
+    }
+
+    private String unknownDurationLabel() {
+        Video current = player.getVideo();
+        return current != null && current.isLive && !current.isUpcoming && !current.isLiveEnd
+                ? "LIVE" : "0:00 / --:--";
     }
 
     void setFullscreenState(boolean landscape) {

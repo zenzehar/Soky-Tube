@@ -266,6 +266,66 @@ public class VideoLoaderController extends BasePlayerController {
                            });
     }
 
+    private MobileLiveSources liveSources;
+    private MediaItemFormatInfo liveInfo;
+    private Video liveVideo;
+    private boolean switchingLive;
+
+    private void clearLiveSources() {
+        liveSources = null;
+        liveInfo = null;
+        liveVideo = null;
+        switchingLive = false;
+    }
+
+    private boolean beginLive(PlaybackView player, MediaItemFormatInfo info) {
+        if (!info.isLive() || !mobile() || isEmbedPlayer() ||
+                (getPlayerData().isLegacyCodecsForced() && info.containsUrlFormats())) return false;
+        liveSources = new MobileLiveSources(info.containsHlsUrl(), info.containsDashUrl(),
+                info.containsDashFormats(), info.containsSabrFormats(),
+                getPlayerTweaksData().isHlsStreamsForced(), getPlayerTweaksData().isDashUrlStreamsForced(),
+                getPlayerTweaksData().isSabrLiveEnabled(), info.getStartTimeMs() > 0);
+        MobileLiveSources.Source source = liveSources.next();
+        if (source == null) {
+            clearLiveSources();
+            return false;
+        }
+        liveVideo = getVideo();
+        liveInfo = info;
+        openLive(player, source);
+        return true;
+    }
+
+    private void openLive(PlaybackView player, MobileLiveSources.Source source) {
+        Log.d(TAG, "Mobile live source: " + source);
+        switch (source) {
+            case HLS: player.openHlsUrl(liveInfo.getHlsManifestUrl()); break;
+            case DASH_URL: player.openDashUrl(liveInfo.getDashManifestUrl()); break;
+            case DASH: player.openDash(liveInfo); break;
+            case SABR: player.openSabr(liveInfo); break;
+        }
+    }
+
+    boolean tryNextLiveSource() {
+        if (liveSources == null || getPlayer() == null || getVideo() != liveVideo ||
+                !liveVideo.isLive || liveVideo.isLiveEnd) return false;
+        if (switchingLive) return true;
+        MobileLiveSources.Source next = liveSources.next();
+        if (next == null) return false;
+        MobileLiveSources session = liveSources;
+        switchingLive = true;
+        // Allow the engine error callback to finish before preparing another source.
+        Utils.post(() -> {
+            if (session != liveSources) return;
+            switchingLive = false;
+            PlaybackView player = getPlayer();
+            if (player != null && player.isEngineInitialized() && getVideo() == liveVideo) {
+                openLive(player, next);
+            }
+        });
+        return true;
+    }
+
     private void processFormatInfo(MediaItemFormatInfo formatInfo) {
         PlaybackView player = getPlayer();
 
@@ -275,6 +335,7 @@ public class VideoLoaderController extends BasePlayerController {
 
         String bgImageUrl = null;
 
+        clearLiveSources();
         getVideo().sync(formatInfo);
 
         // Fix stretched video for a couple milliseconds (before the onVideoSizeChanged gets called)
@@ -298,6 +359,8 @@ public class VideoLoaderController extends BasePlayerController {
             // 18+ video or the video is hidden/removed
             player.showOverlay(true);
             loadNextVideo(5_000);
+        } else if (beginLive(player, formatInfo)) {
+            // The live queue owns recovery until the next format response.
         } else if (acceptAdaptiveFormats(formatInfo) && formatInfo.containsDashFormats() && !preferSabrLive(formatInfo)) {
             Log.d(TAG, "Loading regular video in dash format...");
 
@@ -382,6 +445,7 @@ public class VideoLoaderController extends BasePlayerController {
     }
 
     private void disposeActions() {
+        clearLiveSources();
         MediaServiceManager.instance().disposeActions();
         RxHelper.disposeActions(mFormatInfoAction);
         waitingFor = null;
