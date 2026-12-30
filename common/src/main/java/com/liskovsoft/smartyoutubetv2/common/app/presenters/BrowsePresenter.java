@@ -746,22 +746,34 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
                 getContext() != null && "com.sokytube.mobile".equals(getContext().getPackageName());
     }
 
-    private Observable<List<MediaGroup>> mobileHomeAttempt(boolean explore) {
-        return Observable.defer(() -> explore ? getContentService().getTrendingObserve() :
-                        getContentService().getHomeObserve())
+    private Observable<List<MediaGroup>> mobileHomeAttempt(int source) {
+        return Observable.<List<MediaGroup>>defer(() -> {
+                    switch (source) {
+                        case 0: return getContentService().getHomeObserve();
+                        case 1: return Observable.fromCallable(() ->
+                                com.liskovsoft.youtubeapi.browse.v2.SokyHomeRecovery.getHome(
+                                        getSignInService().isSigned()));
+                        case 2: return getSignInService().isSigned()
+                                ? getContentService().getSubscriptionsObserve().map(Collections::singletonList)
+                                : Observable.empty();
+                        case 3: return getContentService().getNewsObserve();
+                        default: return Observable.empty();
+                    }
+                })
                 .subscribeOn(io.reactivex.schedulers.Schedulers.io())
                 .observeOn(io.reactivex.android.schedulers.AndroidSchedulers.mainThread())
                 .map(rows -> {
                     List<MediaGroup> available = new ArrayList<>(rows);
                     Helpers.removeIf(available, row -> row == null || row.isEmpty());
-                    if (!explore) filterHomeIfNeeded(available);
+                    if (source <= 1) filterHomeIfNeeded(available);
+                    Log.d(TAG, "Mobile Home source " + source + " usable groups: " + available.size());
                     return available;
                 })
                 .filter(rows -> !rows.isEmpty())
                 .take(1)
                 .timeout(12, java.util.concurrent.TimeUnit.SECONDS)
                 .onErrorResumeNext((Throwable error) -> {
-                    Log.e(TAG, "Mobile Home request failed: " + error.getClass().getSimpleName());
+                    Log.e(TAG, "Mobile Home source " + source + " failed: " + error.getClass().getSimpleName());
                     return Observable.empty();
                 });
     }
@@ -777,14 +789,20 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
             view.updateSection(clear);
         }
         view.showProgressBar(true);
-        // Fresh subscriptions on every attempt, including automatic recovery.
-        // Explore is an explicitly labelled fallback, not account recommendations.
+        // Each source has a different request or feed. Never replay a rejected Trending request.
         AtomicInteger source = new AtomicInteger(0);
-        Observable<List<MediaGroup>> primary = Observable.concat(mobileHomeAttempt(false),
-                mobileHomeAttempt(false)).take(1);
+        Observable<List<MediaGroup>> primary = mobileHomeAttempt(0).switchIfEmpty(
+                Observable.defer(() -> {
+                    source.set(1);
+                    return mobileHomeAttempt(1);
+                }));
         Observable<List<MediaGroup>> fallback = Observable.defer(() -> {
-            source.set(1);
-            return retain ? Observable.empty() : mobileHomeAttempt(true);
+            if (retain) return Observable.empty();
+            source.set(2);
+            return mobileHomeAttempt(2).switchIfEmpty(Observable.defer(() -> {
+                source.set(3);
+                return mobileHomeAttempt(3);
+            }));
         });
         final boolean[] delivered = {false};
         Disposable request = primary.switchIfEmpty(fallback)
@@ -797,8 +815,11 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
                     int index = 0;
                     for (MediaGroup group : rows) {
                         VideoGroup row = VideoGroup.from(group, section, index++);
-                        if (source.get() == 1) row.setTitle("Explore · " +
-                                (TextUtils.isEmpty(row.getTitle()) ? "Trending" : row.getTitle()));
+                        if (source.get() >= 2) {
+                            String label = source.get() == 2 ? "Subscriptions" : "News";
+                            row.setTitle(TextUtils.isEmpty(row.getTitle()) || label.equals(row.getTitle())
+                                    ? label : label + " · " + row.getTitle());
+                        }
                         else if (TextUtils.isEmpty(row.getTitle()))
                             row.setTitle(getContext().getString(R.string.suggestions));
                         view.updateSection(row);
@@ -820,16 +841,14 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
         if (mobileHomeContentView == view && !view.isEmpty()) return;
         view.showError(new ErrorFragmentData() {
             public String getMessage() {
-                return "Home could not load. Check your connection and try again.";
+                return "Home feed is unavailable. Try again or open Subscriptions.";
             }
             public String getActionText() { return "Retry"; }
             public void onAction() {
                 if (getView() == view && mCurrentSection == section) refreshMobile(false);
             }
         });
-        // Schedule another fresh request while the error is visible.
-        // The next request cancels this callback, and leaving Home cancels it too.
-        Utils.postDelayed(mRefreshSection, 30_000);
+        // Empty or rejected feeds are not transport failures. Retry only on user request.
     }
 
     private void updateVideoRows(BrowseSection section, Observable<List<MediaGroup>> groups) {

@@ -23,3 +23,14 @@ apply from: new File(gradle.ext.exoplayerRoot, 'core_settings.gradle')
 // apply from: new File(gradle.ext.exoplayerRoot, 'core_settings.gradle')
 
 
+
+// Compile the mobile Home recovery adapter inside youtubeapi, allowing it to
+// reuse the pinned provider's internal parser without modifying the submodule.
+def sokyProviderSources = new File(settingsDir, 'soky-provider/src/main/java')
+gradle.beforeProject { p ->
+    if (p.path == ':youtubeapi') {
+        p.plugins.withId('com.android.library') {
+            p.android.sourceSets.main.java.srcDir(sokyProviderSources)
+        }
+    }
+}
