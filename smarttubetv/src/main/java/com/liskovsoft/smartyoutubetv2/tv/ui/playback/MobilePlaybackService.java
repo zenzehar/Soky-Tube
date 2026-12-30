@@ -52,6 +52,9 @@ public final class MobilePlaybackService extends MediaBrowserServiceCompat {
 
     private static MediaSessionCompat sharedSession;
     private static MobilePlaybackService activeService;
+    // Service lifecycle and callers are serialized on Android's main thread.
+    private static boolean startPending;
+    private static boolean stopAfterStart;
     // Only one session owner at a time. A background car engine takes over
     // after the phone fragment detaches and yields on its return.
     private static volatile boolean fragmentSessionOwner;
@@ -236,12 +239,16 @@ public final class MobilePlaybackService extends MediaBrowserServiceCompat {
 
     public static void start(Context context) {
         if (!com.liskovsoft.smartyoutubetv2.tv.ui.common.MobileUi.isHandheld(context)) return;
+        stopAfterStart = false;
+        if (startPending || (activeService != null && activeService.foreground)) return;
         Intent intent = new Intent(context, MobilePlaybackService.class).setAction(ACTION_START);
+        startPending = true;
         try {
             ContextCompat.startForegroundService(context, intent);
         } catch (RuntimeException e) {
             // Android 12+ disallows FGS launches from arbitrary background states.
             // Playback is still controlled by the existing media session.
+            startPending = false;
             android.util.Log.w("MobileMedia", "Foreground service rejected", e);
         }
     }
@@ -268,6 +275,11 @@ public final class MobilePlaybackService extends MediaBrowserServiceCompat {
         MobileSleepTimer.cancel();
         explicitAudioOnly = false;
         floatingPlaybackExpected = false;
+        if (startPending) {
+            // Let the pending FGS request be acknowledged before stopping it.
+            stopAfterStart = true;
+            return;
+        }
         if (activeService != null) {
             if (!fragmentSessionOwner) activeService.stopCarAudio();
             else activeService.stopForegroundAndSelf();
@@ -395,6 +407,7 @@ public final class MobilePlaybackService extends MediaBrowserServiceCompat {
             NotificationManager manager = getSystemService(NotificationManager.class);
             if (manager != null) manager.createNotificationChannel(channel);
         }
+        if (startPending) promoteForeground();
         setSessionToken(session(this).getSessionToken());
         observedController = sharedSession.getController();
         observedController.registerCallback(controllerCallback, handler);
@@ -479,19 +492,45 @@ public final class MobilePlaybackService extends MediaBrowserServiceCompat {
                 MediaBrowserCompat.MediaItem.FLAG_PLAYABLE)));
     }
 
+    private boolean promoteForeground() {
+        try {
+            // Do not query media metadata or controllers before acknowledging
+            // Android's foreground-service deadline.
+            Notification initial = new NotificationCompat.Builder(this, CHANNEL_ID)
+                    .setSmallIcon(R.drawable.icon_notification)
+                    .setContentTitle("Soky Tube")
+                    .setContentText("Preparing playback")
+                    .setCategory(NotificationCompat.CATEGORY_TRANSPORT)
+                    .setOnlyAlertOnce(true)
+                    .setPriority(NotificationCompat.PRIORITY_LOW)
+                    .build();
+            startForeground(NOTIFICATION_ID, initial);
+            foreground = true;
+            return true;
+        } catch (RuntimeException failure) {
+            android.util.Log.e("MobileMedia", "Foreground playback unavailable", failure);
+            return false;
+        }
+    }
+
     @Override public int onStartCommand(Intent intent, int flags, int startId) {
         // Bluetooth and steering-wheel media keys may arrive here from the
         // AndroidX MediaButtonReceiver rather than as notification actions.
         // Let the ONE ExoPlayer-backed session consume them directly.
-        if (!foreground) {
-            try {
-                startForeground(NOTIFICATION_ID, notification());
-                foreground = true;
-            } catch (RuntimeException failure) {
-                android.util.Log.e("MobileMedia", "Foreground playback unavailable", failure);
-                stopSelf();
+        // Always acknowledge the start, even if a cached foreground flag is
+        // stale after a rapid stop/start or OEM background transition.
+        boolean acknowledged = promoteForeground();
+        if (intent != null && ACTION_START.equals(intent.getAction())) {
+            startPending = false;
+            if (stopAfterStart) {
+                stopAfterStart = false;
+                stopForegroundAndSelf();
                 return START_NOT_STICKY;
             }
+        }
+        if (!acknowledged) {
+            stopSelf(startId);
+            return START_NOT_STICKY;
         }
         if (intent != null && Intent.ACTION_MEDIA_BUTTON.equals(intent.getAction())) {
             AudioManager audio = (AudioManager)getSystemService(AUDIO_SERVICE);
@@ -607,6 +646,10 @@ public final class MobilePlaybackService extends MediaBrowserServiceCompat {
     }
 
     private void stopForegroundAndSelf() {
+        if (startPending) {
+            stopAfterStart = true;
+            return;
+        }
         requestedPlaying = null;
         handler.removeCallbacks(reconcileRequestedPlaying);
         foreground = false;

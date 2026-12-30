@@ -72,6 +72,7 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
     private final BrowseProcessorManager mBrowseProcessor;
     private final List<Disposable> mActions;
     private final Runnable mRefreshSection = this::refresh;
+    private BrowseView mobileHomeContentView;
     private BrowseSection mCurrentSection;
     private Video mCurrentVideo;
     private long mLastUpdateTimeMs = -1;
@@ -493,6 +494,7 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
     @Override
     public void onSectionFocused(int sectionId) {
         saveSelectedItems(); // save previous state
+        if (sectionId != MediaGroup.TYPE_HOME) mobileHomeContentView = null;
         mCurrentSection = findSectionById(sectionId);
         mCurrentVideo = null; // fast scroll through the sections (fix empty selected item)
         updateCurrentSection();
@@ -739,7 +741,102 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
         authCheck(authCheck, () -> updateVideoGrid(section, group, column));
     }
 
+    private boolean isMobileHome(BrowseSection section) {
+        return section != null && section.getId() == MediaGroup.TYPE_HOME &&
+                getContext() != null && "com.sokytube.mobile".equals(getContext().getPackageName());
+    }
+
+    private Observable<List<MediaGroup>> mobileHomeAttempt(boolean explore) {
+        return Observable.defer(() -> explore ? getContentService().getTrendingObserve() :
+                        getContentService().getHomeObserve())
+                .subscribeOn(io.reactivex.schedulers.Schedulers.io())
+                .observeOn(io.reactivex.android.schedulers.AndroidSchedulers.mainThread())
+                .map(rows -> {
+                    List<MediaGroup> available = new ArrayList<>(rows);
+                    Helpers.removeIf(available, row -> row == null || row.isEmpty());
+                    if (!explore) filterHomeIfNeeded(available);
+                    return available;
+                })
+                .filter(rows -> !rows.isEmpty())
+                .take(1)
+                .timeout(12, java.util.concurrent.TimeUnit.SECONDS)
+                .onErrorResumeNext((Throwable error) -> {
+                    Log.e(TAG, "Mobile Home request failed: " + error.getClass().getSimpleName());
+                    return Observable.empty();
+                });
+    }
+
+    private void updateMobileHome(BrowseSection section) {
+        disposeActions();
+        BrowseView view = getView();
+        if (view == null) return;
+        boolean retain = mobileHomeContentView == view && !view.isEmpty();
+        if (!retain) {
+            VideoGroup clear = VideoGroup.from(section);
+            clear.setAction(VideoGroup.ACTION_REPLACE);
+            view.updateSection(clear);
+        }
+        view.showProgressBar(true);
+        // Fresh subscriptions on every attempt, including automatic recovery.
+        // Explore is an explicitly labelled fallback, not account recommendations.
+        AtomicInteger source = new AtomicInteger(0);
+        Observable<List<MediaGroup>> primary = Observable.concat(mobileHomeAttempt(false),
+                mobileHomeAttempt(false)).take(1);
+        Observable<List<MediaGroup>> fallback = Observable.defer(() -> {
+            source.set(1);
+            return retain ? Observable.empty() : mobileHomeAttempt(true);
+        });
+        final boolean[] delivered = {false};
+        Disposable request = primary.switchIfEmpty(fallback)
+                .observeOn(io.reactivex.android.schedulers.AndroidSchedulers.mainThread())
+                .subscribe(rows -> {
+                    if (getView() != view || mCurrentSection != section) return;
+                    VideoGroup clear = VideoGroup.from(section);
+                    clear.setAction(VideoGroup.ACTION_REPLACE);
+                    view.updateSection(clear);
+                    int index = 0;
+                    for (MediaGroup group : rows) {
+                        VideoGroup row = VideoGroup.from(group, section, index++);
+                        if (source.get() == 1) row.setTitle("Explore · " +
+                                (TextUtils.isEmpty(row.getTitle()) ? "Trending" : row.getTitle()));
+                        else if (TextUtils.isEmpty(row.getTitle()))
+                            row.setTitle(getContext().getString(R.string.suggestions));
+                        view.updateSection(row);
+                        mBrowseProcessor.process(row);
+                        continueGroupIfNeeded(row, false);
+                    }
+                    mobileHomeContentView = view;
+                    delivered[0] = true;
+                    view.showProgressBar(false);
+                }, error -> finishMobileHome(section, view), () -> {
+                    if (!delivered[0]) finishMobileHome(section, view);
+                });
+        mActions.add(request);
+    }
+
+    private void finishMobileHome(BrowseSection section, BrowseView view) {
+        if (getView() != view || mCurrentSection != section) return;
+        view.showProgressBar(false);
+        if (mobileHomeContentView == view && !view.isEmpty()) return;
+        view.showError(new ErrorFragmentData() {
+            public String getMessage() {
+                return "Home could not load. Check your connection and try again.";
+            }
+            public String getActionText() { return "Retry"; }
+            public void onAction() {
+                if (getView() == view && mCurrentSection == section) refreshMobile(false);
+            }
+        });
+        // Schedule another fresh request while the error is visible.
+        // The next request cancels this callback, and leaving Home cancels it too.
+        Utils.postDelayed(mRefreshSection, 30_000);
+    }
+
     private void updateVideoRows(BrowseSection section, Observable<List<MediaGroup>> groups) {
+        if (isMobileHome(section)) {
+            updateMobileHome(section);
+            return;
+        }
         Log.d(TAG, "updateRowsHeader: Start loading section: " + section.getTitle());
 
         disposeActions();
@@ -1172,6 +1269,8 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
     @Override
     public void onAccountChanged(Account account) {
         Log.d(TAG, "On account changed");
+        mobileHomeContentView = null;
+        disposeActions();
 
         if (getView() == null) {
             return;
